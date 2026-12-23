@@ -1,23 +1,20 @@
 'use strict';
 // File contents and the uncommitted diff against git HEAD for the detail panel.
-// Everything runs locally: the file is read from disk and git is run with
-// execFile (no shell), with external diff drivers and fsmonitor disabled.
+// Everything runs locally: the file is read from disk, and Git runs none of the
+// programs that the repository names.
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { execFile } = require('node:child_process');
+const { git: runGit, gitDiff } = require('./git');
 
 const MAX_SIZE = 512 * 1024;
 const BINARY_SNIFF = 8192;
 const GIT_TIMEOUT_MS = 3000;
 const GIT_MAX_BUFFER = 2 * 1024 * 1024;
 
-function git(root, args, { timeout = GIT_TIMEOUT_MS, maxBuffer = GIT_MAX_BUFFER } = {}) {
-  return new Promise((resolve) => {
-    execFile('git', ['-c', 'core.fsmonitor=false', '--literal-pathspecs', ...args], {
-      cwd: root, timeout, maxBuffer, windowsHide: true,
-    }, (err, stdout) => resolve(err ? null : stdout));
-  });
-}
+const LIMITS = { timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER };
+
+// Null when Git fails.
+const git = (root, args, limits = LIMITS) => runGit(root, args, limits).catch(() => null);
 
 // Parses `git diff` output into hunks of {op, text} lines.
 function parseUnifiedDiff(text) {
@@ -39,7 +36,7 @@ function parseUnifiedDiff(text) {
 async function diffAgainstHead(root, rel) {
   if ((await git(root, ['rev-parse', '--verify', '-q', 'HEAD'])) === null) return null;
   if ((await git(root, ['ls-files', '--error-unmatch', '--', rel])) === null) return { untracked: true, hunks: [] };
-  const out = await git(root, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', 'HEAD', '--', rel]);
+  const out = await gitDiff(root, ['--no-color', 'HEAD', '--', rel], LIMITS).catch(() => null);
   return out === null ? null : { untracked: false, hunks: parseUnifiedDiff(out) };
 }
 

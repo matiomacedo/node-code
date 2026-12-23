@@ -31,7 +31,7 @@ const BULK_CHANGE = 200; // Above this (a branch switch, say) send a fresh snaps
 const FILE_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 const GIT_HEAT_TIMEOUT_MS = 15000;
 const GIT_HEAT_MAX_BUFFER = 32 * 1024 * 1024;
-const GIT_HEAT_ARGS = ['-c', 'core.quotepath=false', 'log', '--since=90.days', '--max-count=500', '--name-only', '--relative', '--format='];
+const GIT_HEAT_ARGS = ['-c', 'core.quotepath=false', 'log', '--no-ext-diff', '--no-textconv', '--since=90.days', '--max-count=500', '--name-only', '--relative', '--format='];
 
 class App {
   constructor(root, dataDir) {

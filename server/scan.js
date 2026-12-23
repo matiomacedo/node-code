@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFile, execFileSync } = require('node:child_process');
+const { git: runGit, gitSync } = require('./git');
 
 const SKIP_DIRS = new Set([
   'node_modules', 'bower_components', '.git', '.hg', '.svn', 'dist', 'build', 'out', 'target',
@@ -42,11 +42,7 @@ async function hasNulByte(abs) {
   }
 }
 
-function git(root, args) {
-  return new Promise((resolve, reject) => {
-    execFile('git', args, { cwd: root, maxBuffer: MAX_BUFFER }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
-  });
-}
+const git = (root, args) => runGit(root, args, { maxBuffer: MAX_BUFFER });
 
 const splitNul = (s) => s.split('\0').filter(Boolean);
 
@@ -172,8 +168,7 @@ async function scanRepo(root, { sniffed = new Map(), maxFiles = MAX_FILES } = {}
 
 function findRoot(cwd) {
   try {
-    const out = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd, stdio: ['ignore', 'pipe', 'ignore'] });
-    return fs.realpathSync(out.toString().trim());
+    return fs.realpathSync(gitSync(cwd, ['rev-parse', '--show-toplevel']).trim());
   } catch {
     return fs.realpathSync(cwd);
   }
