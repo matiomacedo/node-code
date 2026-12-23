@@ -1,25 +1,53 @@
 'use strict';
-// The Git worktrees of a repository, read from the main checkout's own list in
-// .git/worktrees: a folder that only claims to be a worktree is never believed.
+// The other checkouts of a repository, read from its own list in .git/worktrees.
+// A folder counts only when both sides say so: the list names the folder, and the
+// folder's .git file names its place in the list.
 const fs = require('node:fs');
 const path = require('node:path');
+const { canon } = require('./names');
+
+const MAIN = 'main checkout';
 
 const realpath = (p) => { try { return fs.realpathSync(p); } catch { return p; } };
+// The path that a one-line file in dir holds, which may be relative to dir.
+const pathIn = (dir, file) => path.resolve(dir, fs.readFileSync(path.join(dir, file), 'utf8').trim().replace(/^gitdir: /, ''));
+const same = (a, b) => realpath(a) === realpath(b);
 
-// [{name, dir}], also for one whose folder is gone, since late events may name it.
-// Empty when root isn't a main checkout.
+// The .git folder that all checkouts share. For a worktree it's found through
+// its .git file, and only if that repository lists the worktree too.
+function commonDir(root) {
+  const dotGit = path.join(root, '.git');
+  if (fs.statSync(dotGit).isDirectory()) return dotGit;
+  const admin = pathIn(root, '.git');
+  const common = pathIn(admin, 'commondir');
+  if (!same(path.dirname(admin), path.join(common, 'worktrees')) || !same(pathIn(admin, 'gitdir'), dotGit)) return null;
+  return realpath(common);
+}
+
+// Whether a folder says it is this worktree. One that is gone can't deny it.
+function agrees(dir, admin) {
+  if (!fs.existsSync(dir)) return true;
+  try { return same(pathIn(dir, '.git'), admin); } catch { return false; }
+}
+
+// [{name, dir}] of every checkout but root's own, also for one whose folder is
+// gone, since late events may name it.
 function listWorktrees(root) {
-  const admin = path.join(root, '.git', 'worktrees');
-  let names;
-  try { names = fs.readdirSync(admin); } catch { return []; }
+  let common;
+  let names = [];
+  try { common = commonDir(root); } catch { /* no Git, or a .git file that isn't a worktree's */ }
+  if (!common) return [];
   const out = [];
+  if (path.basename(common) === '.git') out.push({ name: MAIN, dir: path.dirname(common) });
+  try { names = fs.readdirSync(path.join(common, 'worktrees')); } catch { /* none yet */ }
   for (const name of names) {
+    const admin = path.join(common, 'worktrees', name);
     try {
-      const pointer = fs.readFileSync(path.join(admin, name, 'gitdir'), 'utf8').trim();
-      if (pointer) out.push({ name, dir: realpath(path.dirname(path.resolve(admin, name, pointer))) });
+      const dir = realpath(path.dirname(pathIn(admin, 'gitdir')));
+      if (agrees(dir, admin)) out.push({ name, dir });
     } catch { /* being added or removed */ }
   }
-  return out;
+  return out.map((w) => ({ ...w, dir: canon(w.dir) })).filter((w) => !same(w.dir, root));
 }
 
 const isInside = (dir, p) => p === dir || p.startsWith(dir + path.sep);

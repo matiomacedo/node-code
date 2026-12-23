@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { git: runGit, gitSync } = require('./git');
+const { canon } = require('./names');
 
 const SKIP_DIRS = new Set([
   'node_modules', 'bower_components', '.git', '.hg', '.svn', 'dist', 'build', 'out', 'target',
@@ -151,7 +152,7 @@ async function statFile(root, rel, sniffed) {
 // `sniffed` caches the binary check across rescans, keyed by path and
 // invalidated when the file's size or mtime changes.
 async function scanRepo(root, { sniffed = new Map(), maxFiles = MAX_FILES } = {}) {
-  const listed = (await listFiles(root, maxFiles)).filter((f) => !isSkippedPath(f));
+  const listed = [...new Set((await listFiles(root, maxFiles)).map(canon))].filter((f) => !isSkippedPath(f));
   const truncated = listed.length > maxFiles;
   const rels = truncated ? listed.slice(0, maxFiles) : listed;
   const files = new Map();
@@ -168,9 +169,9 @@ async function scanRepo(root, { sniffed = new Map(), maxFiles = MAX_FILES } = {}
 
 function findRoot(cwd) {
   try {
-    return fs.realpathSync(gitSync(cwd, ['rev-parse', '--show-toplevel']).trim());
+    return canon(fs.realpathSync(gitSync(cwd, ['rev-parse', '--show-toplevel']).trim()));
   } catch {
-    return fs.realpathSync(cwd);
+    return canon(fs.realpathSync(cwd));
   }
 }
 

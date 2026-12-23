@@ -51,6 +51,7 @@ function extract(raw, { pathExists } = {}) {
     session: raw.session_id,
     agent: raw.agent_id,
     agentType: raw.agent_type,
+    parentAgent: raw.parent_agent_id, // Copilot's, for a subagent that another one started.
     agentName: clip(raw.agent_name),
     parentSession: clip(raw.parent_session),
     cwd: raw.cwd,

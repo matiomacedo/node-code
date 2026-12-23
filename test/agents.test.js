@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Agents, identify } = require('../server/agents');
+const { extract } = require('../server/hook-payload');
 
 const names = (agents) => agents.list().map((a) => a.name);
 
@@ -72,4 +73,16 @@ test('worked keeps the last file through a call without one, and follows the wor
   agents.worked('a', { worktree: null }, 2);
   const { lastPath, lastAt, worktree } = agents.byKey.get('a');
   assert.deepEqual([lastPath, lastAt, worktree], ['x.js', 2, null]);
+});
+
+test('a Copilot subagent started by another belongs to that one, whichever is seen first', () => {
+  const raw = (agent, parent) => extract({ session_id: 's', agent_id: agent, agent_type: 'task', parent_agent_id: parent });
+  for (const order of [[['outer'], ['inner', 'outer']], [['inner', 'outer'], ['outer']], [['inner'], ['outer'], ['inner', 'outer']]]) {
+    const agents = new Agents();
+    for (const [agent, parent] of order) agents.see(identify(raw(agent, parent)));
+    assert.deepEqual(agents.lineage('s/inner').map((a) => a.key), ['s/inner', 's/outer', 's']);
+    assert.equal(agents.byKey.get('s/outer').session, 's');
+  }
+  assert.equal(identify(raw('x', 'x')).parent, 's');
+  assert.equal(identify(raw(undefined, 'x')).parent, null);
 });

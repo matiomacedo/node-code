@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { worktreeOf, isInside } = require('./worktrees');
+const { canon } = require('./names');
 
 // The set of files shown as nodes, and the mapping from any hook path to a node.
 class RepoIndex {
@@ -54,8 +55,11 @@ class RepoIndex {
     return this.locate(realpathOfDeepestExisting(abs));
   }
 
-  locate(abs) {
-    const tree = worktreeOf(this.worktrees, abs);
+  locate(place) {
+    const abs = canon(place);
+    const around = worktreeOf(this.worktrees, abs);
+    // This checkout may itself be inside another one.
+    const tree = around && isInside(around.dir, this.root) && isInside(this.root, abs) ? null : around;
     const rel = this.relative(tree ? path.join(this.root, path.relative(tree.dir, abs)) : abs);
     const worktree = tree ? tree.name : null;
     if (rel === null) return { rel: null, kind: null, worktree };

@@ -16,7 +16,10 @@ const cleanName = (v) => (typeof v === 'string' ? v.replace(UNPRINTABLE, ' ').tr
 function identify(msg) {
   const session = id(msg.session);
   const agent = id(msg.agent);
-  if (agent) return { key: `${session}/${agent}`, session, agent, name: cleanName(msg.agentType), parent: session };
+  if (agent) {
+    const by = id(msg.parentAgent);
+    return { key: `${session}/${agent}`, session, agent, name: cleanName(msg.agentType), parent: by && by !== agent ? `${session}/${by}` : session };
+  }
   const parent = id(msg.parentSession);
   return { key: session, session, agent: null, name: cleanName(msg.agentName), parent: parent && parent !== session ? parent : null };
 }
@@ -34,13 +37,15 @@ class Agents {
     const known = this.byKey.get(who.key);
     if (known) {
       if (who.name && !known.named) Object.assign(known, { name: this.unique(who.name), named: true });
-      if (who.parent && !known.parent && !this.isAncestor(who.key, who.parent)) known.parent = this.see(this.bare(who.parent)).key;
+      // Its session is only where a subagent runs, until an event names who started it.
+      const vague = !known.parent || (known.agent && known.parent === known.session);
+      if (who.parent && vague && who.parent !== known.parent && !this.isAncestor(who.key, who.parent)) known.parent = this.see(this.bare(who)).key;
       return known;
     }
-    const parent = who.parent === null ? null : this.see(this.bare(who.parent)).key;
+    const parent = who.parent === null ? null : this.see(this.bare(who)).key;
     const record = {
       key: who.key, session: who.session, agent: who.agent, parent,
-      name: who.name ? this.unique(who.name) : `Session ${++this.sessions}`,
+      name: who.name || who.agent ? this.unique(who.name || 'Subagent') : `Session ${++this.sessions}`,
       named: Boolean(who.name),
       index: this.byKey.size,
       worktree: null,
@@ -51,8 +56,10 @@ class Agents {
     return record;
   }
 
-  bare(session) {
-    return { key: session, session, agent: null, name: '', parent: null };
+  // What is known of an agent's parent when only the agent's own event was seen.
+  bare({ session, parent }) {
+    const agent = parent.startsWith(`${session}/`) ? parent.slice(session.length + 1) : null;
+    return agent ? { key: parent, session, agent, name: '', parent: session } : { key: parent, session: parent, agent: null, name: '', parent: null };
   }
 
   // Two subagents of one type would otherwise look the same in the list.

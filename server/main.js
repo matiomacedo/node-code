@@ -16,6 +16,7 @@ const { scanRepo, diffScans, acceptsFile, statFile } = require('./scan');
 const { createHandler } = require('./routes');
 const { relatedTests } = require('./related');
 const { readSource, git } = require('./source');
+const { canon } = require('./names');
 const graph = require('./graph');
 const { languageOf } = require('../parsers/registry');
 const { version } = require('../package.json');
@@ -316,7 +317,7 @@ class App {
     const out = await git(this.root, GIT_HEAT_ARGS, { timeout: GIT_HEAT_TIMEOUT_MS, maxBuffer: GIT_HEAT_MAX_BUFFER });
     if (out === null) return { available: false, since: '90 days', counts: {} };
     const counts = {};
-    for (const line of out.split('\n')) {
+    for (const line of out.split('\n').map(canon)) {
       if (this.index.files.has(line)) counts[line] = (counts[line] || 0) + 1;
     }
     return { available: true, since: '90 days', counts };

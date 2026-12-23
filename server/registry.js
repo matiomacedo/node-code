@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { listWorktrees, worktreeOf, isInside } = require('./worktrees');
+const { canon } = require('./names');
 
 const serversDir = (dataDir) => path.join(dataDir, 'servers');
 const entryPath = (dataDir, root) =>
@@ -51,7 +52,7 @@ function list(dataDir) {
 // calls, and a worktree with its own server keeps them.
 function pickServer(servers, candidates) {
   const repos = servers.map((server) => ({ server, worktrees: listWorktrees(server.root) }));
-  for (const p of candidates) {
+  for (const p of candidates.map(canon)) {
     let best = null;
     for (const { server, worktrees } of repos) {
       const tree = worktreeOf(worktrees, p);
