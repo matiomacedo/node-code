@@ -290,6 +290,7 @@ function select(id) {
     if (search.isOpen && search.mode === 'path') search.close();
   }
   selected = id;
+  if (worktree) source = null; // Else the same file, opened again, would show the worktree's.
   worktree = null;
   detail = null;
   summaryOpen = false;
