@@ -196,9 +196,9 @@ class App {
     if (!sides.length) return;
     try {
       const commits = await this.merges.commits(sides.map((s) => s.worktree).filter(Boolean));
-      const about = JSON.stringify([[...commits], sides]);
+      const about = JSON.stringify([[...commits], await this.merges.traces(sides), sides]);
       if (about === this.mergedAt) return;
-      const merged = await this.merges.merged(sides, commits);
+      const merged = await this.merges.merged(sides);
       this.mergedAt = about;
       for (const o of this.overlaps.merged(sides.map((s, i) => ({ ...s, merged: merged[i] })), at)) this.broadcast('overlap', o);
     } catch { /* Git can't tell now; the overlaps stay. */ }
@@ -365,7 +365,7 @@ class App {
     if (!worktrees.length) return [];
     let merged = [];
     try {
-      merged = await this.merges.merged(worktrees.map((w) => ({ worktree: w.name, file })), await this.merges.commits(worktrees.map((w) => w.name)));
+      merged = await this.merges.merged(worktrees.map((w) => ({ worktree: w.name, file })));
     } catch { /* Git can't tell: name them all. */ }
     return worktrees.filter((w, i) => !merged[i])
       .map((w) => ({ ...w, readable: fs.existsSync(path.join(this.worktreeDir(w.name) ?? path.sep, file)) }));

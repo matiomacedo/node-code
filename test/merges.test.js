@@ -26,10 +26,7 @@ function setup() {
   for (const w of ['a', 'b']) merges.see(w);
   const write = (w, file, text) => fs.writeFileSync(path.join(dir(w), file), text);
   const commit = (w) => { git(dir(w), 'add', '-A'); git(dir(w), 'commit', '-qm', `by ${w}`); };
-  const is = async (worktree, file = 'f', others = []) => {
-    const commits = await merges.commits([worktree, ...others].filter(Boolean));
-    return (await merges.merged([{ worktree, file, others }], commits))[0];
-  };
+  const is = async (worktree, file = 'f', others = []) => (await merges.merged([{ worktree, file, others }]))[0];
   return { dir, merges, write, commit, is, main: (...args) => git(dir('main'), ...args), at: (w, ...args) => git(dir(w), ...args) };
 }
 
@@ -134,7 +131,7 @@ test('two worktrees at one commit are each asked about their own files', async (
   r.commit('a');
   r.at('b', 'merge', '-q', 'a');
   const edits = [{ worktree: 'a', file: 'f' }, { worktree: 'b', file: 'g' }];
-  assert.deepEqual(await r.merges.merged(edits, await r.merges.commits(['a', 'b'])), [false, false]);
+  assert.deepEqual(await r.merges.merged(edits), [false, false]);
 });
 
 test('an edit committed on a branch that the worktree has left is not merged', async () => {
@@ -165,7 +162,7 @@ test('a branch that Git keeps elsewhere, or has no commit of, is not taken for a
   const fresh = new Merges(r.dir('main'));
   const edits = [{ worktree: 'a', file: 'h' }];
   fresh.uncommitted = async () => () => false; // Git itself can't read this imitation.
-  assert.deepEqual(await fresh.merged(edits, await fresh.commits(['a'])), [false]);
+  assert.deepEqual(await fresh.merged(edits), [false]);
 });
 
 test('a stashed edit is not merged', async () => {
@@ -176,4 +173,12 @@ test('a stashed edit is not merged', async () => {
   assert.deepEqual([await r.is('a'), await r.is('a', 'new'), await r.is('a', 'other')], [false, false, true]);
   r.at('a', 'stash', 'drop');
   assert.equal(await r.is('a'), true, 'nothing is left to merge');
+});
+
+test('an edit committed while Git is being asked is not merged', async () => {
+  const r = setup();
+  r.write('a', 'f', 'a');
+  const { uncommitted } = r.merges;
+  r.merges.uncommitted = function late(...args) { r.commit('a'); return uncommitted.apply(this, args); };
+  assert.equal(await r.is('a'), false);
 });

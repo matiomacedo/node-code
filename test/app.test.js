@@ -409,8 +409,8 @@ test('many calls cost few looks at Git', async (t) => {
   const r = await withWorktrees(t);
   const { app, one, two } = r;
   let looks = 0;
-  const { commits } = app.merges;
-  app.merges.commits = function counted(...args) { looks++; return commits.apply(this, args); };
+  const { traces } = app.merges;
+  app.merges.traces = function counted(...args) { looks++; return traces.apply(this, args); };
   for (let i = 0; i < 20; i++) await app.onHook(command(one, `quiet${i}`, 's1', 'change'), 1);
   await new Promise((resolve) => setTimeout(resolve, 700));
   assert.equal(looks, 0, 'none without an overlap');
@@ -447,4 +447,15 @@ test('a file that only a worktree has can be opened there', async (t) => {
   assert.deepEqual([here.missing, here.worktrees.map((w) => w.name)], [true, ['one']]);
   assert.deepEqual([(await app.fileSource('new.ts', 'one')).text, (await app.fileSource('new.ts', 'one')).diff.untracked], ['n', true]);
   assert.equal(app.fileDetail('other.ts'), null);
+});
+
+test('an overlap is over when the edits of one side are thrown away, with their worktree or without', async (t) => {
+  for (const discard of [(root, one) => git(root, 'worktree', 'remove', '--force', one), (root, one) => git(one, 'checkout', '-q', 'a.ts')]) {
+    const r = await withWorktrees(t);
+    await both(r);
+    await r.app.checkMerged();
+    discard(r.root, r.one);
+    await r.app.checkMerged();
+    assert.ok(r.app.overlaps.list()[0].endedAt);
+  }
 });

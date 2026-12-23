@@ -4,6 +4,7 @@
 // the same content of the file, as after a squash. Reads Git's state only when
 // asked; the owner decides how often.
 const fs = require('node:fs');
+const path = require('node:path');
 const { git, gitStatus } = require('./git');
 const { listWorktrees, headOf } = require('./worktrees');
 const { canon } = require('./names');
@@ -74,19 +75,35 @@ class Merges {
     return git(this.root, ['merge-base', here, there], LIMITS).then((s) => s.trim(), () => null);
   }
 
+  // What else than commits tells whether edits are merged, as they can be stashed or
+  // thrown away: the last stash, and when each file was written in its checkout.
+  async traces(edits) {
+    const dirs = this.dirs();
+    return [await this.commitOf('refs/stash'), ...edits.map(({ worktree, file }) => {
+      const dir = dirs.get(worktree);
+      return (dir && fs.statSync(path.join(dir, file), { throwIfNoEntry: false })?.mtimeMs) ?? null;
+    })];
+  }
+
+  dirs() {
+    return new Map([[null, this.root], ...listWorktrees(this.root).map((w) => [w.name, w.dir])]);
+  }
+
   // For edits [{worktree, file, others}] tells of each whether it is merged into
-  // this checkout's branch or that of one of the others. commits is from commits().
+  // this checkout's branch or that of one of the others.
   // Throws when Git can't tell.
-  async merged(edits, commits) {
+  async merged(edits) {
     const files = new Map(); // worktree -> its files
     for (const { worktree, file } of edits) {
       if (!files.has(worktree)) files.set(worktree, new Set());
       files.get(worktree).add(file);
     }
-    const dirs = new Map([[null, this.root], ...listWorktrees(this.root).map((w) => [w.name, w.dir])]);
+    const dirs = this.dirs();
     const uncommitted = new Map();
     for (const [w, names] of files) uncommitted.set(w, await this.uncommitted(dirs.get(w), names));
     const stashed = await this.stashed(edits.map((e) => e.file));
+    // Only now, as an edit committed after this would else be in neither.
+    const commits = await this.commits(edits.flatMap((e) => [e.worktree, ...(e.others || [])]).filter((w) => w !== null));
     const known = new Map();
     const lacks = (worktree, from, into) => {
       const key = `${from} ${into} ${worktree}`;
