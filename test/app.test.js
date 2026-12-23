@@ -344,3 +344,42 @@ test('a summary covers a session with its subagents, or the agents asked for', a
   const calls = (...args) => app.summary(...args).calls;
   assert.deepEqual([calls(null), calls('s1'), calls('s2'), calls(null, ['s2']), calls('s1', ['s1/x', 's2'])], [4, 2, 2, 1, 1]);
 });
+
+// Worktrees ---------------------------------------------------------------
+const { execFileSync } = require('node:child_process');
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' }).toString().trim();
+
+// A repository with the worktrees one and two beside it, and a page that listens.
+async function withWorktrees(t, files) {
+  const { app, root } = await setup(t, files);
+  const trees = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nc-app-trees-')));
+  git(root, 'init', '-q', '-b', 'main');
+  git(root, 'add', '.');
+  git(root, 'commit', '-qm', 'one');
+  for (const name of ['one', 'two']) git(root, 'worktree', 'add', '-q', '-b', name, path.join(trees, name));
+  const c = client();
+  app.clients.add(c);
+  return { app, root, one: path.join(trees, 'one'), two: path.join(trees, 'two'), c };
+}
+
+test('a file an agent creates in a worktree is created in the feed and the summary, and has no node', async (t) => {
+  const { app, one, c } = await withWorktrees(t);
+  fs.writeFileSync(path.join(one, 'new.ts'), 'n');
+  await app.onHook(hookOf(one, '1', 'Write', 'new.ts', { created: true }), 1);
+  await app.onHook(hookOf(one, '2', 'Edit', 'new.ts'), 1);
+  const rows = events(c, 'activity').map(({ entry }) => [entry.verb, entry.status, entry.label]);
+  assert.deepEqual(rows, [['Created', 'created', 'new.ts'], ['Edited', 'editing', 'new.ts']]);
+  const { created, edited, counts, editedWithoutRead } = app.summary(null);
+  assert.deepEqual([created, edited, counts.created, editedWithoutRead], [['new.ts'], [], 1, []]);
+  assert.ok(!app.index.files.has('new.ts'));
+});
+
+test('a file that the map leaves out is created in the feed only, in a worktree too', async (t) => {
+  const { app, root, one, c } = await withWorktrees(t, { 'a.ts': 'a', '.gitignore': 'secret.ts\n' });
+  for (const [id, dir] of [['1', root], ['2', one]]) {
+    fs.writeFileSync(path.join(dir, 'secret.ts'), 'x');
+    await app.onHook(hookOf(dir, id, 'Write', 'secret.ts', { created: true }), 1);
+  }
+  assert.deepEqual(events(c, 'activity').map((a) => [a.entry.verb, a.pulses]), [['Created', []], ['Created', []]]);
+  assert.deepEqual(app.summary(null).created, []);
+});

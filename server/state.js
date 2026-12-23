@@ -149,7 +149,8 @@ class ActivityState {
     if (interrupted) return 'Interrupted';
     const [running, done] = VERBS[ev.kind] || VERBS.other;
     if (active) return running;
-    return targets.some((t) => t.action === 'create') && ev.kind === 'edit' ? 'Created' : done;
+    // A file that the map leaves out has no target, but was created all the same.
+    return ev.kind === 'edit' && (ev.created || targets.some((t) => t.action === 'create')) ? 'Created' : done;
   }
 
   open(ev, now) {

@@ -12,6 +12,7 @@ class RepoIndex {
     this.dirs = new Map([['.', 1]]);
     this.lower = new Map();
     this.worktrees = []; // From listWorktrees; the owner keeps it current.
+    this.elsewhere = new Set(); // Files of worktrees that would have a node if this checkout had them.
   }
 
   add(rel, meta) {

@@ -11,11 +11,19 @@ function target(index, p, cwd, action, heat) {
   return kind ? { path: rel, action, heat } : null;
 }
 
+// What a finished call did to a file. One that is only in a worktree has no node,
+// but belongs in the feed and the summary like any other.
+function finishedTarget(index, p, cwd, action) {
+  const { rel, kind } = index.resolve(p, cwd);
+  return kind || index.elsewhere.has(rel) ? { path: rel, action, heat: true } : null;
+}
+
 // A file that does not exist yet has no node, so show the work on its folder.
 function fileEditTargets(msg, index, phase) {
   const { rel, kind } = index.resolve(msg.filePath, msg.cwd);
   if (rel === null) return [];
-  if (kind) return [{ path: rel, action: phase === 'end' && msg.created ? 'create' : 'edit', heat: true }];
+  if (phase === 'end') return [finishedTarget(index, msg.filePath, msg.cwd, msg.created ? 'create' : 'edit')].filter(Boolean);
+  if (kind) return [{ path: rel, action: 'edit', heat: true }];
   if (phase !== 'start') return [];
   const parent = index.kindOf(path.posix.dirname(rel)) ? path.posix.dirname(rel) : null;
   return parent ? [{ path: parent, action: 'edit', heat: false }] : [];
@@ -43,7 +51,7 @@ function bashTargets(msg, index) {
   if (!msg.changed) return bashReadFiles(msg.command, msg.cwd, index).map((r) => ({ path: r.rel, action: 'read', heat: false }));
   const created = new Set(msg.changed.created);
   return msg.changed.files
-    .map((f) => target(index, f, msg.cwd, created.has(f) ? 'create' : 'edit', true))
+    .map((f) => finishedTarget(index, f, msg.cwd, created.has(f) ? 'create' : 'edit'))
     .filter(Boolean);
 }
 
@@ -55,7 +63,7 @@ function fileLabel(msg, index) {
 function describe(msg, index) {
   switch (msg.tool) {
     case 'Read': {
-      const t = target(index, msg.filePath, msg.cwd, 'read', true);
+      const t = finishedTarget(index, msg.filePath, msg.cwd, 'read');
       return { kind: 'read', targets: t ? [t] : [], label: fileLabel(msg, index) };
     }
     case 'Edit':
@@ -111,6 +119,7 @@ function normalize(msg, index) {
     who,
     worktree: place.worktree,
     error: msg.error,
+    created: msg.created,
     touches,
     ...what,
   };

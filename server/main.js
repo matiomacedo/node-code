@@ -120,9 +120,13 @@ class App {
     this.lastActivity = Date.now();
     this.index.worktrees = listWorktrees(this.root);
     const finished = msg.event === 'PostToolUse';
+    if (finished && msg.filePath) await this.noteElsewhere(msg.filePath, msg.cwd);
     if (finished && FILE_TOOLS.has(msg.tool) && msg.filePath) await this.refreshFile(msg.filePath, msg.cwd);
     if (finished && msg.changed) {
-      for (const f of msg.changed.files) await this.refreshFile(f, msg.cwd);
+      for (const f of msg.changed.files) {
+        await this.noteElsewhere(f, msg.cwd);
+        await this.refreshFile(f, msg.cwd);
+      }
     }
     const ev = normalize(msg, this.index);
     const now = Date.now();
@@ -163,6 +167,14 @@ class App {
     // A parent may not have done anything itself, so pages learn of it from its subagent.
     this.broadcast('activity', { entry, pulses, stats, hookAt, event, agents: this.agents.lineage(entry.agent) });
     for (const a of alerts) this.broadcast('alert', a);
+  }
+
+  // A file that only a worktree has, unless the map would leave it out there too.
+  async noteElsewhere(file, cwd) {
+    const { rel, kind, worktree } = this.index.resolve(file, cwd);
+    if (kind || !worktree || this.index.elsewhere.has(rel)) return;
+    const { dir } = this.index.worktrees.find((w) => w.name === worktree);
+    if (await acceptsFile(dir, rel)) this.index.elsewhere.add(rel);
   }
 
   // Keeps the node for a file Claude just changed in sync, creating it if needed.
