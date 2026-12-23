@@ -110,9 +110,13 @@ button[hidden] { display: none; } /* all: unset above would otherwise override [
 
 #header > #agents {
   flex: 0 1 auto; min-height: 60px; width: 264px; margin-top: 10px; padding: 6px 4px; pointer-events: auto;
-  overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--faint) transparent;
   border-radius: 6px; background: var(--ground);
 }
+#header > #agents:not([hidden]) { display: flex; flex-direction: column; }
+/* Each list scrolls by itself, so many agents don't push the overlaps out of sight. */
+#agents-body, #overlap-list { overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--faint) transparent; }
+#agents-body { flex: 0 1 auto; min-height: 60px; }
+#overlap-list { max-height: 24vh; }
 #agents h2 { margin: 0; padding: 0 6px 2px; font-size: 11.5px; font-weight: 600; }
 #agents h2 button { color: var(--text); font-weight: 600; }
 #agents h2 button::after { content: ''; display: inline-block; margin-left: 6px; border: 3.5px solid transparent; border-top-color: var(--dim); vertical-align: -1px; }
@@ -133,7 +137,7 @@ button[hidden] { display: none; } /* all: unset above would otherwise override [
 .agent .file bdi { unicode-bidi: plaintext; }
 .agent.idle .name { color: var(--dim); }
 .agent[aria-pressed="true"] { background: var(--faint); box-shadow: inset 2px 0 0 var(--text); }
-#overlaps { margin-top: 8px; }
+#overlaps { flex: none; margin-top: 8px; }
 #overlap-list li { margin: 0 6px 6px; padding-left: 7px; border-left: 2px solid var(--dim); font-size: 11.5px; }
 #overlap-list li.warning { border-left-color: var(--editing); }
 #overlap-list strong { margin-right: 6px; font-weight: 600; }

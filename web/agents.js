@@ -220,7 +220,9 @@ export class AgentList {
     const content = JSON.stringify(texts);
     if (content === this.shownOverlaps) return;
     this.shownOverlaps = content;
-    this.overlapList.replaceChildren(...texts.reverse().map(({ o, title, what, known }) => {
+    // Warnings first, then the newest.
+    texts.reverse().sort((a, b) => (b.o.severity === 'warning') - (a.o.severity === 'warning'));
+    this.overlapList.replaceChildren(...texts.map(({ o, title, what, known }) => {
       const li = el('li', o.severity);
       // A file that is gone, or only in a worktree, has no node to go to.
       const file = el(known ? 'button' : 'span', 'file', title);
