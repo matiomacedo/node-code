@@ -76,10 +76,15 @@ async function launch(dataDir, root) {
   return null;
 }
 
+// The address holds the map's token, and any user of the computer can see a
+// program's arguments, so macOS gets it on stdin. Elsewhere there is no such way.
 function openBrowser(url) {
-  const [cmd, args] = process.platform === 'darwin' ? ['open', [url]]
-    : process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]]
-      : ['xdg-open', [url]];
+  if (process.platform === 'darwin') {
+    spawnSync('osascript', [], { input: `open location "${url}"\n`, stdio: ['pipe', 'ignore', 'ignore'] });
+    return;
+  }
+  const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]]
+    : ['xdg-open', [url]];
   spawnSync(cmd, args, { stdio: 'ignore' });
 }
 

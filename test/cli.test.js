@@ -70,6 +70,22 @@ test('the bin starts and stops a server in NODE_CODE_DATA when no other data dir
   assert.equal(registry.read(data, root), null);
 });
 
+// Any user of the computer can see the arguments of a running program.
+test('the browser gets the address without it being an argument', { skip: process.platform !== 'darwin' }, () => {
+  const root = tmp('nc-open-');
+  const data = tmp('nc-open-data-');
+  const bin = tmp('nc-open-bin-');
+  for (const name of ['open', 'osascript']) {
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho "${name} $*" >> '${bin}/args'\ncat >> '${bin}/stdin'\n`, { mode: 0o755 });
+  }
+  const env = envWith({ NODE_CODE_DATA: data, PATH: `${bin}:${process.env.PATH}` });
+  const run = (cmd) => execFileSync(process.execPath, [BIN, cmd, '--cwd', root], { env }).toString();
+  const url = run('start').match(/http\S+/)[0];
+  run('stop');
+  assert.equal(fs.readFileSync(path.join(bin, 'args'), 'utf8').trim(), 'osascript');
+  assert.equal(fs.readFileSync(path.join(bin, 'stdin'), 'utf8').trim(), `open location "${url}"`);
+});
+
 // Whoever runs `start` may stop a map that it "started", so a map that ran before
 // is never announced with that word. The address stays the last word of the line.
 test('a running server of another version is restarted, not started', async (t) => {
