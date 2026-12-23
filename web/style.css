@@ -152,6 +152,7 @@ button[hidden] { display: none; } /* all: unset above would otherwise override [
 }
 /* With the details panel open, sit just left of it instead of under it. */
 body:has(#panel.open) #timeline { left: auto; right: 540px; transform: none; }
+#tl-live { white-space: nowrap; }
 #tl-live::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: var(--dim); vertical-align: 1px; }
 #tl-live.on { color: var(--text); }
 #tl-live.on::before { background: var(--created); box-shadow: 0 0 6px var(--created); }
@@ -305,6 +306,23 @@ button.entry:hover { background: var(--faint); color: var(--text); }
 #tooltip {
   position: fixed; pointer-events: none; z-index: 5; padding: 2px 7px; border-radius: 4px;
   background: var(--ground); font-size: 11.5px; white-space: pre;
+}
+
+/* Beside the details panel there is room for the alerts above the timeline. */
+@media (min-width: 1121px) {
+  body:has(#panel.open) #toasts { right: 540px; bottom: 56px; }
+}
+/* Too narrow for the legend, the timeline and the alerts side by side. */
+@media (min-width: 721px) and (max-width: 1120px) {
+  #timeline { left: 280px; right: 16px; width: auto; transform: none; }
+  #toasts { bottom: 56px; }
+  #feed { padding-bottom: 56px; }
+  body:has(#panel.open) #timeline { left: 18px; right: 536px; }
+  body:has(#panel.open) #legend { bottom: 56px; }
+  body:has(#panel.open) #header { bottom: 310px; }
+}
+@media (max-width: 1120px) {
+  body:has(.toast) #panel { padding-bottom: 50vh; } /* What the alerts cover can be scrolled up. */
 }
 
 @media (max-width: 720px) {
