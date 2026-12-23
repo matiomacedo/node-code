@@ -254,14 +254,15 @@ export class Panel {
     return section;
   }
 
-  // The session review. s is /api/summary, or null while loading or on error.
-  renderSummary(s, failed = false) {
+  // The session review. s is /api/summary, or null while loading or on error; who
+  // says which agents it covers.
+  renderSummary(s, who, failed = false) {
     const head = el('h2', { textContent: 'Session summary' });
     if (!s) {
       this.body.replaceChildren(head, el('p', { className: 'note', textContent: failed ? 'Could not load the summary.' : 'Loading.' }));
       return;
     }
-    const parts = [head, el('p', { className: 'dir', textContent: s.session ? `Session ${String(s.session).slice(0, 8)}` : 'All sessions' })];
+    const parts = [head, el('p', { className: 'dir', textContent: who })];
     const meta = el('dl');
     const pair = (k, v) => meta.append(el('dt', { textContent: k }), el('dd', { textContent: v }));
     pair('Duration', duration(s.durationMs));

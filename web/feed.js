@@ -1,12 +1,15 @@
+import { agentMark } from './agents.js';
+
 // The activity feed. Newest entries go on top, so nothing needs auto-scrolling.
 export const MAX_ROWS = 500;
 const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 
 export class Feed {
-  constructor(list, empty, { onFocus }) {
+  constructor(list, empty, { onFocus, agentOf }) {
     this.list = list;
     this.empty = empty;
     this.onFocus = onFocus;
+    this.agentOf = agentOf; // key -> the agent to show on a row, or null to show none.
     this.rows = new Map();
     this.alerts = new Map(); // entry id -> alert text, kept for rows that arrive later.
     this.filter = null;
@@ -19,6 +22,11 @@ export class Feed {
     this.alerts.clear();
     for (const e of entries) this.upsert(e);
     this.updateEmpty();
+  }
+
+  // The agents' names or number changed.
+  refresh() {
+    for (const row of this.rows.values()) this.fill(row, row.entry);
   }
 
   // Hides rows the predicate rejects; null shows every row. Rows stay in place.
@@ -95,6 +103,7 @@ export class Feed {
     row.entry = e;
     row.paths = e.paths;
     const alert = this.alerts.get(e.id);
+    const agent = this.agentOf(e.agent);
     // Paths are most useful from the end, commands from the start.
     const keepEnd = e.kind === 'read' || e.kind === 'edit';
     row.body.className = `entry ${e.status}${e.pending ? ' pending' : ''}${keepEnd ? ' keep-end' : ''}${alert ? ' alerted' : ''}`;
@@ -102,9 +111,9 @@ export class Feed {
     row.body.style.cursor = e.paths.length ? 'pointer' : 'default';
     row.verb.textContent = e.verb;
     row.text.textContent = e.label;
-    row.body.title = [alert, e.label, e.error, e.session && `Session ${String(e.session).slice(0, 8)}`].filter(Boolean).join('\n');
-    if (e.agent) {
-      row.who.textContent = e.agent;
+    row.body.title = [alert, e.label, e.error, agent && agent.name].filter(Boolean).join('\n');
+    if (agent) {
+      row.who.replaceChildren(agentMark(agent), agent.name);
       row.body.append(row.who);
     } else row.who.remove();
     if (e.impact > 0) {

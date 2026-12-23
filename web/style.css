@@ -25,6 +25,7 @@
   --t-hubs: #ffd84a;
   --t-orphans: #9a9ab4;
   --t-trail: #e6e6ff;
+  /* --agent-0 to --agent-5, the agents' ring colors, are set by app.js too. */
   --ease: cubic-bezier(0.22, 0.8, 0.3, 1);
   color-scheme: dark;
 }
@@ -73,7 +74,12 @@ button:hover { color: var(--text); }
 button[hidden] { display: none; } /* all: unset above would otherwise override [hidden]. */
 :focus-visible { outline: 1.5px solid var(--reading); outline-offset: 2px; }
 
-#header { position: fixed; top: 16px; left: 18px; pointer-events: none; max-width: 40vw; }
+/* The bottom leaves room for the legend and its controls. */
+#header {
+  position: fixed; top: 16px; left: 18px; bottom: 270px; pointer-events: none; max-width: 40vw;
+  display: flex; flex-direction: column;
+}
+#header > * { flex: none; }
 #repo { font-size: 13.5px; font-weight: 600; margin: 0; letter-spacing: 0.01em; }
 #meta { margin: 1px 0 0; color: var(--dim); font-variant-numeric: tabular-nums; }
 #notice { margin: 6px 0 0; color: var(--editing); }
@@ -102,6 +108,39 @@ button[hidden] { display: none; } /* all: unset above would otherwise override [
 #filters select:hover { color: var(--text); }
 #f-clear { color: var(--reading); }
 
+#header > #agents {
+  flex: 0 1 auto; min-height: 60px; width: 264px; margin-top: 10px; padding: 6px 4px; pointer-events: auto;
+  overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--faint) transparent;
+  border-radius: 6px; background: var(--ground);
+}
+#agents h2 { margin: 0; padding: 0 6px 2px; font-size: 11.5px; font-weight: 600; }
+#agents h2 button { color: var(--text); font-weight: 600; }
+#agents h2 button::after { content: ''; display: inline-block; margin-left: 6px; border: 3.5px solid transparent; border-top-color: var(--dim); vertical-align: -1px; }
+#agents h2 button[aria-expanded="false"]::after { border-top-color: transparent; border-left-color: var(--dim); vertical-align: 0; }
+#agents ul { list-style: none; margin: 0; padding: 0; }
+#agents-more { padding: 2px 6px; }
+.agent-mark { width: 12px; height: 12px; flex: none; }
+.agent {
+  display: grid; grid-template-columns: 12px auto minmax(0, 1fr) auto; column-gap: 7px; align-items: center;
+  width: 100%; padding: 2px 6px; font-size: 11.5px;
+}
+.agent:hover { background: var(--faint); }
+.agent:focus-visible { outline-offset: -1.5px; }
+.agent .name { color: var(--text); max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent .worktree { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; }
+.agent .time { font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.agent .file { grid-column: 2 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-size: 11px; }
+.agent .file bdi { unicode-bidi: plaintext; }
+.agent.idle .name { color: var(--dim); }
+.agent[aria-pressed="true"] { background: var(--faint); box-shadow: inset 2px 0 0 var(--text); }
+#overlaps { margin-top: 8px; }
+#overlap-list li { margin: 0 6px 6px; padding-left: 7px; border-left: 2px solid var(--dim); font-size: 11.5px; }
+#overlap-list li.warning { border-left-color: var(--editing); }
+#overlap-list strong { margin-right: 6px; font-weight: 600; }
+#overlap-list .file { color: var(--text); overflow-wrap: anywhere; }
+#overlap-list button.file:hover { color: var(--reading); }
+#overlap-list p { margin: 0; color: var(--dim); overflow-wrap: anywhere; }
+
 #timeline {
   position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 1;
   display: flex; align-items: center; gap: 10px; width: min(460px, calc(100vw - 720px));
@@ -124,6 +163,7 @@ body:has(#panel.open) #timeline { left: auto; right: 540px; transform: none; }
   -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
 }
 .toast.repeat-fail { border-left-color: var(--failed); }
+.toast.note { border-left-color: var(--dim); }
 .toast strong { display: block; font-size: 11.5px; font-weight: 600; }
 .toast .text { display: block; margin: 1px 0 0; color: var(--dim); overflow-wrap: anywhere; font-size: 11.5px; }
 .toast button.text:hover { color: var(--text); }
@@ -183,7 +223,8 @@ button.entry:hover { background: var(--faint); color: var(--text); }
 .entry .label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); }
 .entry.keep-end .label { direction: rtl; text-align: left; }
 .entry .label bdi { unicode-bidi: plaintext; }
-.entry .who { grid-column: 3; color: var(--dim); font-size: 10.5px; margin-top: -2px; }
+.entry .who { grid-column: 3; display: flex; align-items: center; gap: 5px; color: var(--dim); font-size: 10.5px; margin-top: -2px; }
+.entry .who .agent-mark { width: 10px; height: 10px; }
 .entry .impact { grid-column: 4; grid-row: 1; color: var(--editing); font-size: 10.5px; font-variant-numeric: tabular-nums; }
 .entry.alerted { box-shadow: inset 2px 0 0 var(--failed); }
 .entry.alerted .label { color: var(--failed); }
@@ -257,7 +298,7 @@ button.entry:hover { background: var(--faint); color: var(--text); }
 
 #tooltip {
   position: fixed; pointer-events: none; z-index: 5; padding: 2px 7px; border-radius: 4px;
-  background: var(--ground); font-size: 11.5px; white-space: nowrap;
+  background: var(--ground); font-size: 11.5px; white-space: pre;
 }
 
 @media (max-width: 720px) {
@@ -265,6 +306,7 @@ button.entry:hover { background: var(--faint); color: var(--text); }
   #feed-list { padding-left: 0; }
   #header { max-width: 60vw; }
   #timeline { width: calc(100vw - 32px); bottom: auto; top: 100px; }
+  #header > #agents { margin-top: 48px; }
 }
 @media (prefers-reduced-motion: reduce) {
   #feed, #panel { transition: none; }

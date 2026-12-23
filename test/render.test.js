@@ -20,8 +20,8 @@ Object.assign(globalThis, {
 });
 Object.defineProperty(globalThis, 'location', { value: { search: '' }, configurable: true });
 
-let Renderer;
-test.before(async () => { ({ Renderer } = await import('../web/render.js')); });
+let Renderer, ringArcs;
+test.before(async () => { ({ Renderer, ringArcs } = await import('../web/render.js')); });
 
 function make() {
   queued = [];
@@ -238,4 +238,22 @@ test('PNG export renders offscreen at 2x and leaves the live canvas alone', asyn
   assert.equal(off.width, 2000);
   assert.equal(off.height, 1600);
   assert.deepEqual({ canvas: r.canvas, ctx: r.ctx, dpr: r.dpr }, live);
+});
+
+test('one agent gets a full ring; several share it with gaps, starting at the top', () => {
+  assert.deepEqual(ringArcs(1, 5, 1), [[0, Math.PI * 2]]);
+  const arcs = ringArcs(3, 10, 1);
+  assert.equal(arcs.length, 3);
+  assert.ok(arcs[0][0] > -Math.PI / 2 && arcs[0][0] < -Math.PI / 2 + 0.1);
+  for (let i = 1; i < 3; i++) assert.ok(Math.abs(arcs[i][0] - arcs[i - 1][1] - 0.1) < 1e-9);
+  assert.ok(ringArcs(30, 1, 5).every(([a, b]) => b > a), 'an arc never vanishes');
+});
+
+test('rings on nodes that left the graph are skipped and do not keep the loop running', () => {
+  const r = make();
+  show(r, ['here'], [0, 0]);
+  const ring = [{ color: 0, pattern: { dash: [5, 3], width: 2 } }];
+  r.setRings(new Map([['here', ring], ['gone', ring]]));
+  runFrame();
+  assert.equal(queued.length, 0);
 });

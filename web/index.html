@@ -25,9 +25,19 @@
       <option value="failed">Failed</option>
     </select>
     <select id="f-session" aria-label="Filter by session" hidden></select>
-    <select id="f-agent" aria-label="Filter by agent" hidden></select>
     <button id="f-clear" type="button" hidden>Clear filters</button>
   </div>
+  <section id="agents" aria-label="Agents" hidden>
+    <h2><button id="agents-title" type="button" aria-expanded="true" aria-controls="agents-body" title="Click an agent to see only its work"></button></h2>
+    <div id="agents-body">
+      <ul id="agent-list"></ul>
+      <button id="agents-more" type="button" hidden></button>
+    </div>
+    <div id="overlaps" hidden>
+      <h2><button id="overlaps-title" type="button" aria-expanded="true" aria-controls="overlap-list"></button></h2>
+      <ul id="overlap-list"></ul>
+    </div>
+  </section>
 </header>
 
 <aside id="legend" aria-label="Node status">
@@ -37,6 +47,7 @@
     <li><i class="dot editing"></i>Editing</li>
     <li><i class="dot created"></i>Created</li>
     <li><i class="dot failed"></i>Failed</li>
+    <li><i class="ring"></i>An agent is working here</li>
   </ul>
   <ul id="insights-legend" hidden>
     <li><i class="ring cycles"></i><span id="ins-cycles"></span></li>

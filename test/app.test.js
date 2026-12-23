@@ -223,8 +223,9 @@ test('a page gets each call with its agent, and a new page the agents and overla
   await app.onHook(hookOf(root, '1', 'Read', 'a.ts'), 1);
   await app.onHook(hookOf(root, '2', 'Edit', 'a.ts', { agent: 'x', agentType: 'Explore' }), 1);
   await app.onHook(hookOf(root, '3', 'Edit', 'a.ts', { session: 's2' }), 1);
-  assert.deepEqual(events(c, 'activity').map((a) => [a.entry.agent, a.agent.name, a.agent.parent, a.agent.lastPath]),
+  assert.deepEqual(events(c, 'activity').map((a) => [a.entry.agent, a.agents[0].name, a.agents[0].parent, a.agents[0].lastPath]),
     [['s1', 'Session 1', null, 'a.ts'], ['s1/x', 'Explore', 's1', 'a.ts'], ['s2', 'Session 2', null, 'a.ts']]);
+  assert.deepEqual(events(c, 'activity')[1].agents.map((a) => a.key), ['s1/x', 's1'], 'with whoever started it');
   assert.ok(events(c, 'activity').every((a) => a.event.agent === a.entry.agent));
   const found = events(c, 'overlap').map((o) => [o.severity, ...o.agents]);
   assert.deepEqual(found, [['note', 's2', 's1'], ['warning', 's2', 's1/x']], 's1 only read what its subagent wrote');

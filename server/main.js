@@ -154,7 +154,8 @@ class App {
     const changed = pulses.find((p) => p.status === 'editing' || p.status === 'created');
     if (!this.indexing && changed) entry.impact = graph.dependents(changed.path, this.importedBy).dependents.length;
     // event is the history record, so pages extend their copy without refetching it.
-    this.broadcast('activity', { entry, pulses, stats, hookAt, event, agent: this.agents.byKey.get(entry.agent) });
+    // A parent may not have done anything itself, so pages learn of it from its subagent.
+    this.broadcast('activity', { entry, pulses, stats, hookAt, event, agents: this.agents.lineage(entry.agent) });
     for (const a of alerts) this.broadcast('alert', a);
   }
 

@@ -5,6 +5,7 @@ import { Panel } from '/panel.js';
 import { SearchBox, fileFilter, topExtensions } from '/search.js';
 import { Timeline, heatAt, eventsBetween, statsFrom, trailPaths } from '/timeline.js';
 import { THEMES } from '/theme.js';
+import { AgentList, agentStyle, familyOf, lastWorkAt, overlapText, workAt } from '/agents.js';
 
 const $ = (id) => document.getElementById(id);
 const token = new URLSearchParams(location.search).get('t');
@@ -57,6 +58,7 @@ function rebuildGraph() {
   updateHeader();
   refreshDeps();
   refreshOverlays();
+  refreshAgents();
 }
 
 worker.onmessage = ({ data }) => {
@@ -92,10 +94,74 @@ function renderMeta() {
   const ss = String(s % 60).padStart(2, '0');
   $('meta').textContent = `${metaCounts}, session ${hh ? `${hh}:` : ''}${mm}:${ss}`;
 }
-setInterval(renderMeta, 1000);
+setInterval(() => { renderMeta(); refreshAgents(); }, 1000);
 
 // Feed ------------------------------------------------------------------
-const feed = new Feed($('feed-list'), $('feed-empty'), { onFocus: (path) => jumpTo(path) });
+const feed = new Feed($('feed-list'), $('feed-empty'), {
+  onFocus: (path) => jumpTo(path),
+  // With one agent there is nobody to tell it from.
+  agentOf: (key) => (agents.size > 1 && agents.get(key)) || null,
+});
+
+// Agents ----------------------------------------------------------------
+const agents = new Map(); // key -> the server's record
+const running = new Map(); // id of a call that has not ended -> {agent, paths}
+let overlaps = [];
+let ringsShown = '';
+
+const nameOf = (key) => agents.get(key)?.name ?? 'An agent';
+
+const agentList = new AgentList({
+  section: $('agents'), list: $('agent-list'), title: $('agents-title'), more: $('agents-more'),
+  overlaps: $('overlaps'), overlapTitle: $('overlaps-title'), overlapList: $('overlap-list'),
+}, {
+  onToggle: (key) => {
+    if (!filters.agents.delete(key)) filters.agents.add(key);
+    onFiltersChanged();
+  },
+  onJump: (path) => jumpTo(path),
+  exists: (path) => tree.files.has(path),
+});
+if (innerWidth <= 720) $('agents-title').click(); // Too narrow to have it open over the graph.
+
+function setAgent(record) {
+  const known = agents.get(record.key);
+  agents.set(record.key, record);
+  if (known && known.name === record.name && known.parent === record.parent) return;
+  renderSessions();
+  feed.refresh();
+}
+
+// The rings and the list, for now or for the time being replayed.
+function refreshAgents() {
+  const t = timeline.live ? Date.now() + clockOffset : timeline.t;
+  const only = chosenAgents();
+  const rings = new Map(); // node id -> agent keys, as several paths can share a closed folder
+  for (const [path, keys] of workAt(history.events, t, timeline.live ? running.values() : [])) {
+    const id = tree.nearestVisible(path);
+    for (const key of keys) {
+      if (!agents.has(key) || (only && !only.has(key))) continue;
+      if (!rings.has(id)) rings.set(id, new Set());
+      rings.get(id).add(key);
+    }
+  }
+  const content = JSON.stringify([...rings].map(([id, keys]) => [id, [...keys]]));
+  if (content !== ringsShown) {
+    ringsShown = content;
+    atWork = new Map([...rings].map(([id, keys]) => [id, [...keys].map((k) => agents.get(k)).sort((a, b) => a.index - b.index)]));
+    renderer.setRings(new Map([...atWork].map(([id, list]) => [id, list.map((a) => agentStyle(a.index))])));
+  }
+  const last = timeline.live
+    ? new Map([...agents.values()].filter((a) => a.lastAt).map((a) => [a.key, { path: a.lastPath, ts: a.lastAt }]))
+    : lastWorkAt(history.events, t);
+  const family = filters.session ? familyOf([...agents.values()], filters.session) : null;
+  agentList.render({
+    agents: [...agents.values()].filter((a) => !family || family.has(a.key)),
+    last, now: t, selected: filters.agents, nameOf,
+    overlaps: overlaps.filter((o) => o.ts <= t && (!only || o.agents.some((k) => only.has(k)))),
+  });
+}
+let atWork = new Map(); // node id -> the agents whose rings it has
 
 // Detail panel ----------------------------------------------------------
 const panel = new Panel($('panel'), $('panel-body'), $('panel-close'), {
@@ -161,10 +227,13 @@ async function openSummary() {
   summaryOpen = true;
   panel.open();
   panel.renderSummary(null);
-  const s = filters.session ? `?session=${encodeURIComponent(filters.session)}` : '';
-  const data = await getJSON(`/api/summary${s}`);
+  const query = new URLSearchParams([...filters.agents].map((k) => ['agent', k]));
+  if (filters.session) query.set('session', filters.session);
+  const who = filters.agents.size ? [...filters.agents].map(nameOf).join(', ')
+    : filters.session ? `${nameOf(filters.session)} and its subagents` : 'All agents';
+  const data = await getJSON(`/api/summary?${query}`);
   if (!summaryOpen || selected) return;
-  panel.renderSummary(data, !data);
+  panel.renderSummary(data, who, !data);
 }
 
 async function loadDetail(id) {
@@ -256,7 +325,7 @@ stream.addEventListener('error', () => {
 const sessionStats = new Map();
 let heatSource = 'session'; // or 'git'
 let gitHeat = null;
-let history = { startedAt: Date.now(), events: [], sessions: [], agents: [] };
+let history = { startedAt: Date.now(), events: [] };
 // While replaying, live changes wait here and are applied on return to Live.
 // They are coalesced so a long pause stays small: the latest snapshot, then
 // the latest version of each feed entry and of each file's stats. Pulses are
@@ -297,10 +366,6 @@ function addHistoryEvent(ev) {
   h.push(ev);
   if (h.length >= 2 * MAX_HISTORY) h.splice(0, h.length - MAX_HISTORY);
   scopedCache = null;
-  let fresh = false;
-  if (ev.session && !history.sessions.includes(ev.session)) { history.sessions.push(ev.session); fresh = true; }
-  if (ev.agent && !history.agents.includes(ev.agent)) { history.agents.push(ev.agent); fresh = true; }
-  if (fresh) renderSelects();
 }
 
 function setStats(stats) {
@@ -326,8 +391,8 @@ async function loadHistory() {
   history = h;
   scopedCache = null;
   timeline.setStart(h.startedAt);
-  renderSelects();
-  if (filters.session || filters.agent) { refreshFeedFilter(); refreshOverlays(); }
+  if (chosenAgents()) { refreshFeedFilter(); refreshOverlays(); }
+  refreshAgents();
 }
 
 function onTimeline({ live, t, prev, playing }) {
@@ -337,6 +402,7 @@ function onTimeline({ live, t, prev, playing }) {
     applyHeat();
     refreshFeedFilter();
     refreshOverlays();
+    refreshAgents();
     return;
   }
   if (!replaying) {
@@ -363,6 +429,7 @@ function onTimeline({ live, t, prev, playing }) {
     if (now - lastReplayRefresh < REPLAY_REFRESH_MS) return;
     lastReplayRefresh = now;
   } else applyHeat();
+  refreshAgents();
   refreshFeedFilter();
   if (trailOn) refreshOverlays();
 }
@@ -376,31 +443,38 @@ const timeline = new Timeline(
 );
 
 // Filters ---------------------------------------------------------------
-const filters = { exts: new Set(), status: 'all', session: '', agent: '' };
+const filters = { exts: new Set(), status: 'all', session: '', agents: new Set() };
 let scopedCache = null;
 
-const filterActive = () => filters.exts.size > 0 || filters.status !== 'all' || !!filters.session || !!filters.agent;
+const filterActive = () => filters.exts.size > 0 || filters.status !== 'all' || !!filters.session || filters.agents.size > 0;
 
-// A path predicate for the extension and status filters. With a session or
-// agent chosen, stats come from that slice of the history; scoped also keeps
+// The agents the filters leave, or null for all: those picked in the list, else
+// the chosen session with its subagents.
+function chosenAgents() {
+  if (filters.agents.size) return filters.agents;
+  return filters.session ? familyOf([...agents.values()], filters.session) : null;
+}
+
+// A path predicate for the extension and status filters. With agents chosen,
+// stats come from that slice of the history; scoped also keeps
 // only files that slice touched (the graph wants that, the feed does not).
 function pathFilter(scoped) {
-  const sliced = !!(filters.session || filters.agent);
+  const chosen = chosenAgents();
   let stats = sessionStats;
-  if (sliced) {
-    const key = `${filters.session}\n${filters.agent}`;
-    if (!scopedCache || scopedCache.key !== key) scopedCache = { key, stats: statsFrom(history.events, filters) };
+  if (chosen) {
+    const key = JSON.stringify([...chosen]);
+    if (!scopedCache || scopedCache.key !== key) scopedCache = { key, stats: statsFrom(history.events, chosen) };
     stats = scopedCache.stats;
   }
-  return fileFilter({ exts: filters.exts, status: filters.status, stats, scoped: scoped && sliced });
+  return fileFilter({ exts: filters.exts, status: filters.status, stats, scoped: scoped && !!chosen });
 }
 
 function refreshFeedFilter() {
   const match = pathFilter(false);
-  const { session, agent } = filters;
+  const chosen = chosenAgents();
   const { live, t } = timeline;
-  if (!match && !session && !agent && live) { feed.setFilter(null); return; }
-  feed.setFilter((e) => (!session || e.session === session) && (!agent || e.agent === agent)
+  if (!match && !chosen && live) { feed.setFilter(null); return; }
+  feed.setFilter((e) => (!chosen || chosen.has(e.agent))
     && (live || e.ts <= t) && (!match || e.paths.some(match)));
 }
 
@@ -408,6 +482,7 @@ function onFiltersChanged() {
   $('f-clear').hidden = !filterActive();
   refreshFeedFilter();
   refreshOverlays();
+  refreshAgents();
   if (summaryOpen) openSummary();
 }
 
@@ -433,28 +508,24 @@ function renderChips() {
   }));
 }
 
-function fillSelect(sel, all, values, name, current) {
-  const opts = [new Option(all, '')];
-  for (const v of values) opts.push(new Option(name(v), v));
-  if (current && !values.includes(current)) opts.push(new Option(name(current), current));
-  sel.replaceChildren(...opts);
-  sel.value = current;
+// The sessions nobody else started; choosing one takes its subagents along.
+function renderSessions() {
+  const roots = [...agents.values()].filter((a) => a.parent === null);
+  $('f-session').replaceChildren(new Option('All sessions', ''), ...roots.map((a) => new Option(a.name, a.key)));
+  $('f-session').value = filters.session;
+  $('f-session').hidden = roots.length < 2 && !filters.session;
 }
 
-function renderSelects() {
-  fillSelect($('f-session'), 'All sessions', history.sessions, (s) => `Session ${String(s).slice(0, 8)}`, filters.session);
-  fillSelect($('f-agent'), 'All agents', history.agents, (a) => a, filters.agent);
-  $('f-session').hidden = history.sessions.length < 2 && !filters.session;
-  $('f-agent').hidden = !history.agents.length && !filters.agent;
-}
-
-for (const [id, key] of [['f-status', 'status'], ['f-session', 'session'], ['f-agent', 'agent']]) {
-  $(id).addEventListener('change', (e) => { filters[key] = e.target.value; onFiltersChanged(); });
-}
+$('f-status').addEventListener('change', (e) => { filters.status = e.target.value; onFiltersChanged(); });
+$('f-session').addEventListener('change', (e) => {
+  filters.session = e.target.value;
+  filters.agents.clear(); // They may not be of this session.
+  onFiltersChanged();
+});
 $('f-clear').addEventListener('click', () => {
-  Object.assign(filters, { exts: new Set(), status: 'all', session: '', agent: '' });
+  Object.assign(filters, { exts: new Set(), status: 'all', session: '', agents: new Set() });
   $('f-status').value = 'all';
-  renderSelects();
+  renderSessions();
   $('ext-chips').dataset.exts = '';
   renderChips();
   onFiltersChanged();
@@ -533,6 +604,12 @@ stream.addEventListener('snapshot', (e) => {
   document.title = `${d.repo} graph`;
   $('repo').textContent = d.repo;
   renderer.rootName = d.repo;
+  agents.clear();
+  for (const a of d.agents) agents.set(a.key, a);
+  running.clear();
+  overlaps = d.overlaps;
+  renderSessions();
+  renderer.leftInset = agents.size && innerWidth > 1100 ? 270 : 0;
   tree.setFiles(d.files);
   if (timeline.live) applySnapshotActivity(d);
   else pending = newPending({ touches: d.touches, feed: d.feed, alerts: d.alerts });
@@ -560,15 +637,20 @@ function applyActivity({ entry, pulses, stats }) {
   for (const p of pulses) pulsePath(p.path, p.status);
   const counted = Object.keys(stats).length > 0;
   if (counted) renderer.invalidate();
-  if (trailOn || (counted && (filters.status !== 'all' || filters.session || filters.agent))) refreshOverlays();
+  if (trailOn || (counted && (filters.status !== 'all' || chosenAgents()))) refreshOverlays();
   if (selected && (selected in stats || entry.paths.includes(selected))) loadDetail(selected);
 }
 
 stream.addEventListener('activity', (e) => {
   const data = JSON.parse(e.data);
+  const { entry } = data;
+  for (const a of data.agents || []) setAgent(a);
   if (data.event) addHistoryEvent(data.event);
+  if (entry.pending && entry.kind !== 'search') running.set(entry.id, { agent: entry.agent, paths: entry.paths });
+  else running.delete(entry.id);
   if (timeline.live) applyActivity(data);
   else bufferActivity(data);
+  refreshAgents();
   if (window.__ncSeen) window.__ncSeen.push({ id: data.entry.id, verb: data.entry.verb, pulses: data.pulses, at: Date.now(), hookAt: data.hookAt });
 });
 
@@ -595,21 +677,22 @@ function alertText(a) {
 }
 
 const MAX_TOASTS = 4;
-stream.addEventListener('alert', (e) => {
-  const a = JSON.parse(e.data);
-  feed.mark(a.entryId, alertText(a));
+const NOTE_MS = 12000; // A note leaves by itself; it stays in the list.
+
+// path, if any, is where a click on the text goes.
+function addToast(kind, heading, message, path) {
   const box = $('toasts');
   const toast = document.createElement('div');
-  toast.className = `toast ${a.kind}`;
+  toast.className = `toast ${kind}`;
   toast.setAttribute('role', 'status');
   const title = document.createElement('strong');
-  title.textContent = a.kind === 'thrash' ? 'Same file, many edits' : 'Same command keeps failing';
-  const text = document.createElement(a.path ? 'button' : 'p');
+  title.textContent = heading;
+  const text = document.createElement(path ? 'button' : 'p');
   text.className = 'text';
-  text.textContent = alertText(a);
-  if (a.path) {
+  text.textContent = message;
+  if (path) {
     text.type = 'button';
-    text.addEventListener('click', () => jumpTo(a.path));
+    text.addEventListener('click', () => jumpTo(path));
   }
   const close = document.createElement('button');
   close.type = 'button';
@@ -619,7 +702,30 @@ stream.addEventListener('alert', (e) => {
   close.addEventListener('click', () => toast.remove());
   toast.append(title, text, close);
   box.append(toast);
-  while (box.children.length > MAX_TOASTS) box.firstElementChild.remove();
+  if (kind === 'note') setTimeout(() => toast.remove(), NOTE_MS);
+  // Notes make way first, so a burst of them can't hide a warning.
+  while (box.children.length > MAX_TOASTS) (box.querySelector('.note') || box.firstElementChild).remove();
+}
+
+stream.addEventListener('alert', (e) => {
+  const a = JSON.parse(e.data);
+  feed.mark(a.entryId, alertText(a));
+  addToast(a.kind, a.kind === 'thrash' ? 'Same file, many edits' : 'Same command keeps failing', alertText(a), a.path);
+});
+
+const MAX_OVERLAPS = 300; // Matches the server's cap.
+const OVERLAP_TITLES = {
+  warning: 'Two agents edited the same file',
+  note: 'An agent edited what another read',
+  depends: 'Two agents edited files that depend on each other',
+};
+stream.addEventListener('overlap', (e) => {
+  const o = JSON.parse(e.data);
+  overlaps = [...overlaps.filter((x) => x.id !== o.id), o].slice(-MAX_OVERLAPS);
+  const { title, what } = overlapText(o, nameOf);
+  addToast(o.severity, OVERLAP_TITLES[o.kind === 'depends' ? 'depends' : o.severity], `${title}: ${what}`,
+    tree.files.has(o.files[0]) ? o.files[0] : null);
+  refreshAgents();
 });
 
 // Controls --------------------------------------------------------------
@@ -700,6 +806,7 @@ function applyTheme() {
   renderer.setTheme(resolved);
   // Overlay colors come from the canvas palette so the legend matches the rings.
   for (const k of ['blast', 'path', 'cycles', 'hubs', 'orphans', 'trail']) root.style.setProperty(`--t-${k}`, THEMES[resolved][k]);
+  THEMES[resolved].agents.forEach((c, i) => root.style.setProperty(`--agent-${i}`, c));
   $('theme-toggle').textContent = `Theme: ${themeMode}`;
 }
 $('theme-toggle').addEventListener('click', () => {
@@ -762,6 +869,11 @@ const CLICK_SLOP = 4;
 let drag = null;
 
 function nodeTitle(n) {
+  const here = atWork.get(n.id);
+  return here ? `${nodeName(n)}\nWorking here: ${here.map((a) => a.name).join(', ')}` : nodeName(n);
+}
+
+function nodeName(n) {
   if (n.kind === 'folder') return `${n.id === '.' ? $('repo').textContent : n.id} (${n.count.toLocaleString()} ${n.count === 1 ? 'file' : 'files'})`;
   if (n.kind === 'more') return `Show ${n.count.toLocaleString()} more files`;
   return n.id;

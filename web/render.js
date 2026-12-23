@@ -11,6 +11,8 @@ const GLOW_RATIO = 3.2; // Sprite half-size relative to node radius.
 const FIT_UNTIL_ALPHA = 0.06; // Stop auto-fitting once the first layout has cooled to this.
 const GRID_SPAN = 1 << 16; // Grid cells per row in the numeric hit-grid key.
 const DIM_ALPHA = 0.15;
+const RING_GAP = 3.5; // Pixels between a node and the ring of the agents working on it.
+const MAX_ARCS = 8;
 
 // Indices of the ids present in the graph, in input order; unknown ids are dropped.
 export function resolveIds(indexOf, ids) {
@@ -27,6 +29,15 @@ export function dimMask(nodes, set) {
   const mask = new Uint8Array(nodes.length);
   for (let i = 0; i < nodes.length; i++) if (set.has(nodes[i].id)) mask[i] = 1;
   return mask;
+}
+
+// One arc per agent around a circle of radius r, from the top, with gaps between
+// them: [start, end] angles. A single agent gets the full circle.
+export function ringArcs(count, r, gap) {
+  if (count === 1) return [[0, Math.PI * 2]];
+  const step = (Math.PI * 2) / count;
+  const half = Math.min(gap / r, step / 2) / 2;
+  return Array.from({ length: count }, (_, i) => [i * step - Math.PI / 2 + half, (i + 1) * step - Math.PI / 2 - half]);
 }
 
 const hexAlpha = (a, glow) => Math.round(a * glow).toString(16).padStart(2, '0');
@@ -80,6 +91,8 @@ export class Renderer {
     this.highlights = new Map();
     this.trail = null;
     this.trailIdx = null;
+    this.rings = new Map();
+    this.leftInset = 0; // Pixels a fitted graph leaves free on the left.
     this.setTheme('dark');
     this.frameTimes = new URLSearchParams(location.search).has('perf') ? [] : null;
     this.resize();
@@ -159,6 +172,12 @@ export class Renderer {
   setTrail(ids) {
     this.trail = ids ? [...ids] : null;
     this.trailIdx = this.trail ? resolveIds(this.indexOf, this.trail) : null;
+    this.invalidate();
+  }
+
+  // rings: node id -> [{color, pattern}], one per agent at work there.
+  setRings(rings) {
+    this.rings = rings;
     this.invalidate();
   }
 
@@ -267,10 +286,10 @@ export class Renderer {
       if (y > maxY) maxY = y;
     }
     const pad = 90;
-    const availW = Math.max(100, this.w - 340 - pad * 2); // Leave the feed clear.
+    const availW = Math.max(100, this.w - 340 - this.leftInset - pad * 2); // Leave the feed clear.
     const availH = Math.max(100, this.h - pad * 2);
     const k = Math.min(1.8, availW / Math.max(1, maxX - minX), availH / Math.max(1, maxY - minY));
-    const cx = (minX + maxX) / 2 + 170 / k;
+    const cx = (minX + maxX) / 2 + (340 - this.leftInset) / 2 / k;
     const cy = (minY + maxY) / 2;
     const ease = this.reducedMotion ? 1 : 0.12;
     this.cam.k += (k - this.cam.k) * ease;
@@ -498,6 +517,7 @@ export class Renderer {
     }
     ctx.globalAlpha = 1;
     this.drawPulses(now);
+    this.drawRings(view);
     this.drawMarks();
   }
 
@@ -530,6 +550,33 @@ export class Renderer {
     ctx.globalAlpha = 1;
   }
 
+  drawRings(view) {
+    const { ctx, pos, cam } = this;
+    for (const [id, agents] of this.rings) {
+      const i = this.indexOf.get(id);
+      if (i === undefined) continue;
+      const x = pos[i * 2]; const y = pos[i * 2 + 1];
+      if (x < view.x0 || x > view.x1 || y < view.y0 || y > view.y1) continue;
+      const shown = agents.slice(0, MAX_ARCS);
+      const r = this.radius(this.nodes[i]) + RING_GAP / cam.k;
+      ringArcs(shown.length, r, 3 / cam.k).forEach(([from, to], j) => {
+        const { color, pattern } = shown[j];
+        ctx.strokeStyle = this.theme.agents[color];
+        ctx.lineWidth = pattern.width / cam.k;
+        ctx.setLineDash(pattern.dash.map((d) => d / cam.k));
+        ctx.beginPath();
+        ctx.arc(x, y, r, from, to);
+        ctx.stroke();
+      });
+    }
+    ctx.setLineDash([]);
+  }
+
+  // Other marks go outside the agents' ring.
+  ringRoom(id) {
+    return this.rings.has(id) ? (RING_GAP + 1) / this.cam.k : 0;
+  }
+
   drawMarks() {
     const { ctx, pos, cam } = this;
     for (const [id, color] of [[this.selected, this.theme.selected], [this.hover, this.theme.hover]]) {
@@ -538,7 +585,7 @@ export class Renderer {
       ctx.strokeStyle = color;
       ctx.lineWidth = 1 / Math.max(cam.k, 0.5);
       ctx.beginPath();
-      ctx.arc(pos[i * 2], pos[i * 2 + 1], this.radius(this.nodes[i]) + 3 / Math.max(cam.k, 0.6), 0, Math.PI * 2);
+      ctx.arc(pos[i * 2], pos[i * 2 + 1], this.radius(this.nodes[i]) + this.ringRoom(id) + 3 / Math.max(cam.k, 0.6), 0, Math.PI * 2);
       ctx.stroke();
     }
   }
@@ -566,7 +613,7 @@ export class Renderer {
       for (let j = 0; j < idx.length; j++) {
         const i = idx[j];
         const x = pos[i * 2]; const y = pos[i * 2 + 1];
-        const r = this.radius(this.nodes[i]) + gap;
+        const r = this.radius(this.nodes[i]) + this.ringRoom(this.nodes[i].id) + gap;
         ctx.moveTo(x + r, y);
         ctx.arc(x, y, r, 0, Math.PI * 2);
       }

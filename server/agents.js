@@ -71,9 +71,15 @@ class Agents {
     a.lastAt = now;
   }
 
+  // An agent, the one that started it, and so on up.
+  lineage(key) {
+    const out = [];
+    for (let a = this.byKey.get(key); a; a = this.byKey.get(a.parent)) out.push(a);
+    return out;
+  }
+
   isAncestor(ancestor, key) {
-    for (let p = this.byKey.get(key)?.parent; p != null; p = this.byKey.get(p)?.parent) if (p === ancestor) return true;
-    return false;
+    return this.lineage(key).slice(1).some((a) => a.key === ancestor);
   }
 
   // An agent and every agent under it.

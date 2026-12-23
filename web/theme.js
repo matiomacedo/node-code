@@ -2,6 +2,8 @@
 // the glow sprites append a two-digit alpha to them. `glow` scales those alphas.
 export const SPRITE_KEYS = ['folder', 'file', 'more', 'reading', 'editing', 'created', 'failed'];
 
+// agents: one agent's ring each. Chosen so that any two differ for people with
+// protan, deutan or tritan vision too, with 3:1 contrast to the background.
 export const THEMES = {
   dark: {
     bg: '#0a0a12',
@@ -30,6 +32,7 @@ export const THEMES = {
     hubs: '#ffd84a',
     orphans: '#9a9ab4',
     trail: '#e6e6ff',
+    agents: ['#00cdff', '#ff8e92', '#d8e400', '#c100a0', '#1c64ff', '#7e7509'],
   },
   light: {
     bg: '#f6f6fa',
@@ -58,5 +61,6 @@ export const THEMES = {
     hubs: '#b88600',
     orphans: '#6e6e88',
     trail: '#2a2a50',
+    agents: ['#1594ec', '#da1e8a', '#174a00', '#600f6d', '#0000f1', '#bc8500'],
   },
 };

@@ -31,13 +31,12 @@ export function eventsBetween(events, t0, t1) {
 
 const COUNTS = { reading: 'reads', editing: 'edits', created: 'edits', failed: 'fails' };
 
-// Per-file read/edit/fail counts from the events of one session and/or agent,
+// Per-file read/edit/fail counts from the events of a set of agents, or of all,
 // counting only touched paths, the same way the server counts its stats.
-export function statsFrom(events, { session = '', agent = '' } = {}) {
+export function statsFrom(events, agents = null) {
   const stats = new Map();
   for (const e of events) {
-    if (session && e.session !== session) continue;
-    if (agent && e.agent !== agent) continue;
+    if (agents && !agents.has(e.agent)) continue;
     const touched = new Set(e.touched || []);
     for (const { path, status } of e.pulses || []) {
       const key = COUNTS[status];

@@ -359,7 +359,7 @@ test('a call in a worktree reaches the main checkout and changes nothing in its 
   const post = (over) => hook(ctx, base(ctx, { hook_event_name: 'PostToolUse', cwd: tree, ...over }));
   await post({ tool_name: 'Edit', tool_input: { file_path: path.join(tree, 'src/a.ts') } });
   const a = await stream.next(isActivity((d) => d.entry.label === 'src/a.ts'));
-  assert.equal(a.data.agent.worktree, 'fix');
+  assert.equal(a.data.agents[0].worktree, 'fix');
   assert.deepEqual(a.data.pulses, [{ path: 'src/a.ts', status: 'editing' }]);
   await post({ tool_name: 'Write', tool_input: { file_path: path.join(tree, 'src/new.ts') }, tool_response: { type: 'create' } });
   await stream.next(isActivity((d) => d.entry.label === 'src/new.ts'));

@@ -10,7 +10,7 @@ const events = [
   ev(10, { pulses: [{ path: 'a.ts', status: 'reading' }], touched: ['a.ts'] }),
   ev(20, { pulses: [{ path: 'a.ts', status: 'editing' }, { path: 'b.ts', status: 'reading' }], touched: ['a.ts'] }),
   ev(30, { session: 's2', agent: 'helper', pulses: [{ path: 'b.ts', status: 'failed' }], touched: ['b.ts'] }),
-  ev(30, { session: 's2', pulses: [{ path: 'c.ts', status: 'created' }], touched: ['c.ts'] }),
+  ev(30, { session: 's2', agent: 'main', pulses: [{ path: 'c.ts', status: 'created' }], touched: ['c.ts'] }),
 ];
 
 test('heatAt counts touched paths up to and including t', () => {
@@ -27,13 +27,13 @@ test('eventsBetween excludes t0 and includes t1', () => {
   assert.equal(indexAfter([], 30), 0);
 });
 
-test('statsFrom counts only touched paths, by session and agent', () => {
+test('statsFrom counts only touched paths, of the agents asked for', () => {
   const all = statsFrom(events);
   assert.deepEqual(all.get('a.ts'), { reads: 1, edits: 1, fails: 0 });
   assert.equal(all.has('b.ts'), true, 'touched by the failed call');
   assert.deepEqual(all.get('b.ts'), { reads: 0, edits: 0, fails: 1 }, 'the untouched read pulse is not counted');
-  assert.deepEqual([...statsFrom(events, { session: 's2' }).keys()], ['b.ts', 'c.ts']);
-  assert.deepEqual([...statsFrom(events, { agent: 'helper' }).keys()], ['b.ts']);
+  assert.deepEqual([...statsFrom(events, new Set(['helper', 'main'])).keys()], ['b.ts', 'c.ts']);
+  assert.deepEqual([...statsFrom(events, new Set(['helper'])).keys()], ['b.ts']);
 });
 
 test('trailPaths keeps the latest distinct files, oldest first', () => {
