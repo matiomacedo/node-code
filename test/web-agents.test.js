@@ -44,7 +44,7 @@ test('the tree lists subagents under their parent, and an unknown parent makes n
 test('an overlap says who did what, and what different worktrees mean', () => {
   const say = (o) => web.overlapText({ agents: ['a', 'b'], files: ['src/lib.js'], kind: 'same_file', severity: 'warning', separate: false, ...o }, (k) => k.toUpperCase());
   assert.deepEqual(say({}), { title: 'src/lib.js', what: 'A and B both edited it.' });
-  assert.match(say({ separate: true }).what, /different worktrees, so this will conflict when merged/);
+  assert.match(say({ separate: true }).what, /different worktrees, so this may conflict when merged/);
   assert.equal(say({ severity: 'note' }).what, 'A edited it and B read it.');
   assert.deepEqual(say({ kind: 'depends', severity: 'note', files: ['src/lib.js', 'app.js'] }),
     { title: 'app.js imports src/lib.js', what: 'A edited lib.js and B edited app.js.' });

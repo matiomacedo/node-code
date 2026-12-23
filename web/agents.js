@@ -99,7 +99,7 @@ export function overlapText(o, nameOf) {
   const [a, b] = o.agents.map(nameOf);
   const [file, importer] = o.files;
   const merge = !o.separate ? '' : o.severity === 'warning'
-    ? ' They are in different worktrees, so this will conflict when merged.'
+    ? ' They are in different worktrees, so this may conflict when merged.'
     : ' They are in different worktrees, so this shows only when merged.';
   if (o.kind === 'depends') {
     return { title: `${importer} imports ${file}`, what: `${a} edited ${baseName(file)} and ${b} edited ${baseName(importer)}.${merge}` };

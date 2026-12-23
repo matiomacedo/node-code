@@ -130,7 +130,7 @@ Every session and every subagent is an agent with its own ring. A file an agent 
 - **Overlaps** lists what two agents did to the same files within 10 minutes, and each is announced once at the bottom right:
   - **Warning**: both edited the same file.
   - **Note**: one edited a file the other read, or they edited two files of which one imports the other directly. A session that only reads what its own subagent wrote is not reported.
-- **Worktrees**: work in a Git worktree of the repository shows on the same file of the main checkout, with the worktree's name beside the agent. Overlaps between worktrees say that they will conflict when merged.
+- **Worktrees**: work in a Git worktree of the repository shows on the same file of the main checkout, with the worktree's name beside the agent. Overlaps between worktrees say that they may conflict when merged, as two edits of one file need not touch the same lines.
 
 #### Reviewing a session
 
