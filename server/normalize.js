@@ -85,6 +85,7 @@ function describe(msg, index) {
 function fileTouches(msg, index, { kind }) {
   const isEdit = kind === 'edit' || (kind === 'bash' && msg.changed);
   if (!isEdit && kind !== 'read' && kind !== 'bash') return [];
+  if (isEdit && msg.commandKind === 'git') return []; // Not this agent's work: Git brought it in.
   const files = kind === 'bash' && !isEdit ? bashReadFiles(msg.command, msg.cwd, index)
     : (isEdit && msg.changed ? msg.changed.files : [msg.filePath]).filter(Boolean).map((f) => index.resolve(f, msg.cwd));
   return files.filter((r) => r.rel !== null && r.kind !== 'dir')

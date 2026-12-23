@@ -10,6 +10,7 @@ const { RepoIndex } = require('./repo-index');
 const { normalize } = require('./normalize');
 const { ActivityState } = require('./state');
 const { Agents } = require('./agents');
+const { Commands } = require('./commands');
 const { Overlaps } = require('./overlap');
 const { listWorktrees } = require('./worktrees');
 const { scanRepo, diffScans, acceptsFile, statFile } = require('./scan');
@@ -28,6 +29,8 @@ const RESCAN_DEBOUNCE_MS = 150;
 const INDEX_DEBOUNCE_MS = 100;
 const IDLE_CHECK_MS = 60000;
 const IDLE_EXIT_MS = 30 * 60 * 1000;
+const HISTORY_PAGE = 2000;
+const STUCK_MS = 30000; // How long a page may leave what it was sent unread.
 const BULK_CHANGE = 200; // Above this (a branch switch, say) send a fresh snapshot, not deltas.
 const FILE_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 const GIT_HEAT_TIMEOUT_MS = 15000;
@@ -56,8 +59,7 @@ class App {
     this.pendingSync = { added: [], removed: [], changed: [] };
     this.scanning = false;
     this.scanAgain = false;
-    this.lastBash = null;
-    this.bashAgents = new Set(); // Whose commands ended since the last scan.
+    this.commands = new Commands();
     this.truncated = false;
     this.ready = false;
     this.changedDuringScan = new Set();
@@ -75,6 +77,7 @@ class App {
     for (const [rel, meta] of files) this.index.add(rel, meta);
     this.worker.postMessage({ added: [...files.keys()] });
     this.ready = true;
+    this.commands.scanStarts(); // What ended until now is part of the first scan.
     this.broadcast('snapshot', this.snapshot());
   }
 
@@ -131,10 +134,12 @@ class App {
     this.publish(out, hookAt);
     this.touchFiles(ev.agent, ev.touches, now);
     // What a command changed in a worktree isn't in this checkout to be found.
-    if (msg.tool === 'Bash' && msg.event !== 'PreToolUse' && this.ready && !ev.worktree) {
-      this.lastBash = msg.id;
-      this.bashAgents.add(ev.agent);
-      this.scheduleRescan();
+    if (msg.tool !== 'Bash' || ev.worktree) return;
+    const command = { id: msg.id, agent: ev.agent, kind: msg.commandKind };
+    if (msg.event === 'PreToolUse') this.commands.starts(command, now);
+    else {
+      this.commands.ends(command);
+      if (this.ready) this.scheduleRescan();
     }
   }
 
@@ -190,14 +195,11 @@ class App {
     if (this.scanning) { this.scanAgain = true; return; }
     this.scanning = true;
     this.changedDuringScan.clear();
-    // What several agents' commands changed could be any one's, so nobody is credited.
-    const bashId = this.bashAgents.size > 1 ? null : this.lastBash;
-    this.lastBash = null;
-    this.bashAgents.clear();
+    this.commands.scanStarts();
     try {
       const { files, truncated } = await this.scan({ sniffed: this.sniffed });
       this.truncated = truncated;
-      this.applyScan(files, bashId, truncated);
+      this.applyScan(files, this.commands.credit(Date.now()), truncated);
     } catch (err) {
       console.error('rescan', err);
     } finally {
@@ -206,7 +208,8 @@ class App {
     }
   }
 
-  applyScan(files, bashId, truncated = false) {
+  // credit is from Commands: which one gets the changes, if any.
+  applyScan(files, credit, truncated = false) {
     const fresh = (rel) => !this.changedDuringScan.has(rel);
     // A capped scan omits files past the cap, so absence alone does not mean deleted.
     const gone = (rel) => !truncated || !fs.existsSync(path.join(this.root, rel));
@@ -231,12 +234,13 @@ class App {
     else if (treeChanges) {
       this.broadcast('tree', { added: added.map((rel) => [rel, files.get(rel).size]), removed });
     }
-    if (bashId && treeChanges + modified.length <= BULK_CHANGE) {
-      const out = this.state.attribute(bashId, { edited: modified, created: added }, Date.now());
+    if (credit && treeChanges + modified.length <= BULK_CHANGE) {
+      const out = this.state.attribute(credit.id, { edited: modified, created: added }, Date.now());
       if (out) {
         this.agents.worked(out.entry.agent, { path: out.touched[0], worktree: null }, Date.now());
         this.publish(out);
-        this.touchFiles(out.entry.agent, out.touched.map((p) => ({ path: p, action: 'edit' })), Date.now());
+        // What Git brought in is somebody's earlier work, not an edit of this agent's.
+        if (!credit.git) this.touchFiles(out.entry.agent, out.touched.map((p) => ({ path: p, action: 'edit' })), Date.now());
       }
     }
   }
@@ -281,8 +285,8 @@ class App {
     try { return await readSource(this.root, id); } catch { return null; }
   }
 
-  history() {
-    return { startedAt: this.startedAt, events: this.state.history };
+  history(from) {
+    return { startedAt: this.startedAt, ...this.state.historyFrom(from || 0, HISTORY_PAGE) };
   }
 
   // Ids below are looked up in the index and never used to build a path.
@@ -331,12 +335,26 @@ class App {
   addClient(req, res) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
     this.clients.add(res);
+    res.on('drain', () => { res.unreadSince = null; });
     req.on('close', () => { this.clients.delete(res); this.lastActivity = Date.now(); });
     if (this.ready) this.sendTo(res, 'snapshot', this.snapshot()); // Otherwise init sends it.
   }
 
   sendTo(res, event, data) {
-    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    this.write(res, `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  }
+
+  write(res, text) {
+    if (!res.write(text)) res.unreadSince ??= Date.now();
+  }
+
+  // What a page doesn't read piles up here. One that wakes up connects again by itself.
+  dropStuckClients(now) {
+    for (const res of this.clients) {
+      if (!res.unreadSince || now - res.unreadSince < STUCK_MS) continue;
+      this.clients.delete(res);
+      res.destroy();
+    }
   }
 
   broadcast(event, data) {
@@ -349,7 +367,10 @@ class App {
 
   startTimers() {
     const every = (ms, fn) => setInterval(fn, ms).unref();
-    every(HEARTBEAT_MS, () => { for (const res of this.clients) res.write(': ping\n\n'); });
+    every(HEARTBEAT_MS, () => {
+      this.dropStuckClients(Date.now());
+      for (const res of this.clients) this.write(res, ': ping\n\n');
+    });
     every(SWEEP_MS, () => {
       for (const entry of this.state.sweep(Date.now())) this.broadcast('activity', { entry, pulses: [], stats: {} });
     });

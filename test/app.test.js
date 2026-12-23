@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -25,7 +26,7 @@ async function setup(t, files = { 'a.ts': 'a', 'b.ts': 'b' }) {
 const copy = (m) => new Map([...m].map(([k, v]) => [k, { ...v }]));
 const client = () => {
   const writes = [];
-  return { writes, write: (s) => writes.push(s), writeHead() {}, end() {} };
+  return { writes, write: (s) => writes.push(s), writeHead() {}, on() {}, end() {} };
 };
 const events = (c, name) => c.writes.filter((w) => w.startsWith(`event: ${name}\n`))
   .map((w) => JSON.parse(w.slice(w.indexOf('data: ') + 6)));
@@ -48,7 +49,7 @@ test('a file created while a scan runs is not removed by the stale result', asyn
 test('an edit made while a scan runs is not credited to Bash or rolled back', async (t) => {
   const { app, root } = await setup(t);
   finishedBash(app, 'b1');
-  app.lastBash = 'b1';
+  app.commands.ends({ id: 'b1', agent: 's' });
   const stale = copy(app.index.files);
   const scan = deferred();
   app.scan = () => scan.promise;
@@ -65,7 +66,7 @@ test('an edit made while a scan runs is not credited to Bash or rolled back', as
 test('changes outside the scan window are still found', async (t) => {
   const { app, root } = await setup(t);
   finishedBash(app, 'b1');
-  app.lastBash = 'b1';
+  app.commands.ends({ id: 'b1', agent: 's' });
   fs.writeFileSync(path.join(root, 'a.ts'), 'changed by bash');
   await app.rescan();
   assert.equal(app.state.stats('a.ts').edits, 1);
@@ -76,7 +77,7 @@ test('a branch switch that only modifies files records no edits', async (t) => {
   for (let i = 0; i < 300; i++) files[`f${i}.ts`] = 'x';
   const { app } = await setup(t, files);
   finishedBash(app, 'b1');
-  app.lastBash = 'b1';
+  app.commands.ends({ id: 'b1', agent: 's' });
   const c = client();
   app.clients.add(c);
   const next = copy(app.index.files);
@@ -207,10 +208,39 @@ test('history keeps the agent of every event', async (t) => {
   const { app } = await setup(t);
   app.state.apply({ ...editOf('x', 'a.ts'), agent: 'Explore' }, 1);
   app.state.apply({ ...editOf('y', 'a.ts'), session: 's2' }, 2);
-  const h = app.history();
+  const h = app.history(0);
   assert.equal(h.startedAt, app.startedAt);
   assert.deepEqual(h.events.map((e) => e.id), ['x', 'y']);
   assert.deepEqual(h.events.map((e) => e.agent), ['Explore', undefined]);
+});
+
+test('a long history is given in pages, from any event on', async (t) => {
+  const { app } = await setup(t);
+  for (let i = 0; i < 2500; i++) app.state.apply(editOf(`e${i}`, 'a.ts'), i);
+  const first = app.history(0);
+  assert.deepEqual([first.events.length, first.next], [2000, 2000]);
+  const second = app.history(first.next);
+  assert.deepEqual([second.events.length, second.events[0].id, second.next], [500, 'e2000', null]);
+  assert.deepEqual(app.history(9999).events, []);
+  assert.equal(app.history(NaN).events[0].id, 'e0');
+});
+
+test('a page that stops reading is dropped, a slow one is not', async (t) => {
+  const { app } = await setup(t);
+  const page = (reads) => {
+    const res = new EventEmitter();
+    Object.assign(res, { writeHead() {}, write: () => reads, end() {}, destroy() { res.destroyed = true; } });
+    app.addClient(new EventEmitter(), res);
+    return res;
+  };
+  const [good, slow, stuck] = [page(true), page(false), page(false)];
+  const later = Date.now() + 60000;
+  slow.emit('drain');
+  app.dropStuckClients(Date.now());
+  assert.equal(app.clients.size, 3);
+  app.dropStuckClients(later);
+  assert.deepEqual([good, slow, stuck].map((c) => Boolean(c.destroyed)), [false, false, true]);
+  assert.equal(app.clients.size, 2);
 });
 
 // Agents ------------------------------------------------------------------
@@ -270,6 +300,39 @@ test('what a scan finds is credited to nobody when commands of two agents ended'
   await app.rescan();
   assert.equal(app.state.stats('a.ts').edits, 1);
   assert.equal(app.agents.byKey.get('s2').lastPath, 'a.ts');
+});
+
+const command = (root, id, session, commandKind, event = 'PostToolUse') => ({ event, tool: 'Bash', id, session, cwd: root, command: 'x', commandKind });
+
+test('what Git brings in is no edit that overlaps with another agent', async (t) => {
+  const { app, root } = await setup(t);
+  await app.onHook(hookOf(root, '1', 'Edit', 'a.ts', { session: 's2' }), 1);
+  await app.onHook(command(root, '2', 's1', 'git'), 1);
+  fs.writeFileSync(path.join(root, 'a.ts'), 'merged');
+  await app.rescan();
+  assert.equal(app.state.stats('a.ts').edits, 2, 'the feed still says which files the command changed');
+  assert.deepEqual(app.overlaps.list(), []);
+  await app.onHook({ ...command(root, '3', 's1', 'git'), changed: { files: ['a.ts'], created: [] } }, 1);
+  assert.deepEqual(app.overlaps.list(), [], 'also when the tool itself lists the files');
+  await app.rescan();
+  await app.onHook(command(root, '4', 's1', 'change'), 1);
+  fs.writeFileSync(path.join(root, 'a.ts'), 'edited by a script');
+  await app.rescan();
+  assert.deepEqual(app.overlaps.list().map((o) => o.severity), ['warning']);
+});
+
+test('ls gets no credit for what a command still running wrote', async (t) => {
+  const { app, root } = await setup(t);
+  await app.onHook(command(root, '1', 's1', 'change', 'PreToolUse'), 1);
+  await app.onHook(command(root, '2', 's2', 'read', 'PreToolUse'), 1);
+  await app.onHook(command(root, '2', 's2', 'read'), 1);
+  fs.writeFileSync(path.join(root, 'a.ts'), 'by the first');
+  await app.rescan();
+  assert.equal(app.state.stats('a.ts'), undefined);
+  await app.onHook(command(root, '1', 's1', 'change'), 1);
+  fs.writeFileSync(path.join(root, 'b.ts'), 'by the first');
+  await app.rescan();
+  assert.equal(app.state.stats('b.ts').edits, 1);
 });
 
 test('a summary covers a session with its subagents, or the agents asked for', async (t) => {

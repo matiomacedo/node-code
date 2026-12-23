@@ -16,6 +16,7 @@ const REPEAT_FAILS = 3;
 const MAX_ALERTS = 20;
 const TOP_HOTSPOTS = 10;
 const MAX_UNREAD_DEPENDENTS = 50;
+const SEARCH_PATHS_KEPT = 20; // Of each search in the history, which may match a hundred files.
 
 function strongest(statuses) {
   return statuses.reduce((a, b) => (STATUS_RANK.indexOf(b) > STATUS_RANK.indexOf(a) ? b : a), 'idle');
@@ -30,6 +31,7 @@ class ActivityState {
     this.maxFeed = maxFeed;
     this.maxCalls = maxCalls;
     this.maxHistory = maxHistory;
+    this.dropped = 0; // How many of the oldest events are gone.
     this.events = []; // Trimmed in batches; read through the history getter.
     this.alerts = [];
     this.recentEdits = new Map(); // path -> edit times inside the thrash window
@@ -77,16 +79,27 @@ class ActivityState {
   // The run history: one event per finished call and one per rescan attribution.
   record(entry, status, paths, pulses, touched, now) {
     const { id, session, agent, kind, tool, label, error } = entry;
-    const event = { ts: now, id, session, agent, kind, tool, label, status, paths: [...paths], pulses, touched, error };
+    const kept = kind === 'search' ? SEARCH_PATHS_KEPT : Infinity;
+    const event = { ts: now, id, session, agent, kind, tool, label, status, paths: paths.slice(0, kept), pulses: pulses.slice(0, kept), touched, error };
     this.events.push(event);
     // Dropping the oldest one at a time would shift the whole array per call.
-    if (this.events.length >= 2 * this.maxHistory) this.events.splice(0, this.events.length - this.maxHistory);
+    if (this.events.length >= 2 * this.maxHistory) this.dropped += this.events.splice(0, this.events.length - this.maxHistory).length;
     return event;
   }
 
   get history() {
     const n = this.events.length - this.maxHistory;
     return n > 0 ? this.events.slice(n) : this.events;
+  }
+
+  // Up to max events from the one numbered from, counted since the server started,
+  // and the number to go on with, null at the end.
+  historyFrom(from, max) {
+    const kept = this.history;
+    const first = this.dropped + this.events.length - kept.length;
+    const start = Math.max(from - first, 0);
+    const events = kept.slice(start, start + max);
+    return { events, next: start + max < kept.length ? first + start + max : null };
   }
 
   alert(a) {

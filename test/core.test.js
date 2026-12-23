@@ -404,3 +404,19 @@ test('summary: a file Claude created counts as read, and edited importers are no
   assert.deepEqual(sum.editedWithoutRead, ['a', 'b']);
   assert.deepEqual(sum.unreadDependents, [{ path: 'c', of: 'a' }]);
 });
+
+test('the history keeps the first 20 files of a search, the page still gets them all', () => {
+  const state = new ActivityState();
+  const targets = Array.from({ length: 100 }, (_, i) => ({ path: `f${i}`, action: 'read', heat: false }));
+  const out = state.apply({ id: '1', phase: 'end', tool: 'Grep', kind: 'search', session: 's', agent: 's', label: 'x', targets }, 1);
+  assert.equal(out.pulses.length, 100);
+  assert.deepEqual([out.event.paths.length, out.event.pulses.length, state.history[0].paths.length], [20, 20, 20]);
+});
+
+test('events are numbered on after the oldest are dropped', () => {
+  const state = new ActivityState({ maxHistory: 10 });
+  for (let i = 0; i < 25; i++) state.apply({ id: `e${i}`, phase: 'end', tool: 'Read', kind: 'read', session: 's', agent: 's', label: 'x', targets: [] }, i);
+  const { events, next } = state.historyFrom(0, 5);
+  assert.deepEqual([events[0].id, events.length, next], ['e15', 5, 20]);
+  assert.deepEqual([state.historyFrom(next, 5).events[0].id, state.historyFrom(next, 5).next], ['e20', null]);
+});

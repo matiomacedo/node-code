@@ -5,6 +5,7 @@
 // tool_response shapes for Grep and Glob are undocumented; these were captured
 // from Claude Code 2.1.318 (see test/fixtures/hook-payloads.jsonl).
 const path = require('node:path');
+const { commandKind } = require('./commands');
 
 const MAX_TEXT = 300;
 const MAX_MATCHED = 100;
@@ -59,6 +60,7 @@ function extract(raw, { pathExists } = {}) {
     searchPath: input.path,
     pattern: clip(input.pattern),
     command: clip(input.command),
+    commandKind: raw.tool_name === 'Bash' ? commandKind(input.command) : undefined,
     created: Boolean(res && res.type === 'create'),
     matched: matchedFiles(raw, pathExists),
     changed: changedFiles(res),

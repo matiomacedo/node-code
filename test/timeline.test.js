@@ -2,8 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-let heatAt, eventsBetween, indexAfter, statsFrom, trailPaths;
-test.before(async () => { ({ heatAt, eventsBetween, indexAfter, statsFrom, trailPaths } = await import('../web/timeline.js')); });
+let heatAt, eventsBetween, indexAfter, statsFrom, trailPaths, readHistory;
+test.before(async () => { ({ heatAt, eventsBetween, indexAfter, statsFrom, trailPaths, readHistory } = await import('../web/timeline.js')); });
 
 const ev = (ts, extra) => ({ ts, id: `c${ts}`, session: 's1', agent: undefined, pulses: [], touched: [], ...extra });
 const events = [
@@ -47,4 +47,13 @@ test('trailPaths keeps the latest distinct files, oldest first', () => {
   const isFile = (p) => p !== 'gone.ts';
   assert.deepEqual(trailPaths(entries, isFile), ['b.ts', 'a.ts', 'c.ts', 'd.ts']);
   assert.deepEqual(trailPaths(entries, isFile, 2), ['c.ts', 'd.ts']);
+});
+
+test('the whole history is read page by page, again when the server restarted, and none when a page fails', async () => {
+  const pages = { 0: { startedAt: 1, events: ['a', 'b'], next: 2 }, 2: { startedAt: 1, events: ['c'], next: null } };
+  assert.deepEqual(await readHistory(async (from) => pages[from]), { startedAt: 1, events: ['a', 'b', 'c'] });
+  assert.equal(await readHistory(async (from) => (from ? null : pages[0])), null);
+  let calls = 0;
+  const restarted = async (from) => (calls++ === 0 ? pages[0] : { startedAt: 2, events: [`from ${from}`], next: null });
+  assert.deepEqual(await readHistory(restarted), { startedAt: 2, events: ['from 0'] });
 });

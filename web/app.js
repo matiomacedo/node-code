@@ -3,7 +3,7 @@ import { Renderer } from '/render.js';
 import { Feed, MAX_ROWS as MAX_FEED_ROWS } from '/feed.js';
 import { Panel } from '/panel.js';
 import { SearchBox, fileFilter, topExtensions } from '/search.js';
-import { Timeline, heatAt, eventsBetween, statsFrom, trailPaths } from '/timeline.js';
+import { Timeline, readHistory, heatAt, eventsBetween, statsFrom, trailPaths } from '/timeline.js';
 import { THEMES } from '/theme.js';
 import { AgentList, agentStyle, familyOf, lastWorkAt, overlapText, workAt } from '/agents.js';
 
@@ -386,7 +386,7 @@ function applyHeat() {
 }
 
 async function loadHistory() {
-  const h = await getJSON('/api/history');
+  const h = await readHistory((from) => getJSON(`/api/history?from=${from}`));
   if (!h) return;
   history = h;
   scopedCache = null;

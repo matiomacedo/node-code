@@ -13,6 +13,25 @@ export function indexAfter(events, t) {
   return lo;
 }
 
+// The server's history {startedAt, events}, which comes in pages; null when it
+// can't be read. getPage(from) gives {startedAt, events, next}, next null at the end.
+export async function readHistory(getPage) {
+  let all = null;
+  for (let from = 0; from !== null;) {
+    const page = await getPage(from);
+    if (!page) return null;
+    if (all && page.startedAt !== all.startedAt) { // Another server took over, with its own events.
+      all = null;
+      from = 0;
+      continue;
+    }
+    all ??= { startedAt: page.startedAt, events: [] };
+    for (const e of page.events) all.events.push(e);
+    from = page.next ?? null;
+  }
+  return all;
+}
+
 // Heat at time t: how often each path was touched up to and including t.
 export function heatAt(events, t) {
   const heat = new Map();

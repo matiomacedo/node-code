@@ -101,7 +101,7 @@ function createHandler(app, { hookToken, viewerToken }, webDir) {
         const source = await app.fileSource(url.searchParams.get('id'));
         return source ? json(res, 200, source) : json(res, 404, { error: 'unknown node' });
       }
-      if (route === 'GET /api/history') return json(res, 200, app.history());
+      if (route === 'GET /api/history') return json(res, 200, app.history(Number(url.searchParams.get('from'))));
       if (route === 'GET /api/blast') {
         const blast = app.blast(url.searchParams.get('id'));
         return blast ? json(res, 200, blast) : json(res, 404, { error: 'unknown node' });
