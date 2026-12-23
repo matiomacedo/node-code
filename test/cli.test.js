@@ -193,6 +193,89 @@ test('install-ana copies the plugin into ANA_HOME with absolute paths to node an
   assert.deepEqual(command, [process.execPath, path.join(PLUGIN, 'scripts/hook.js'), '--agent', 'ana']);
 });
 
+// Its commands -------------------------------------------------------------
+const { spawnSync } = require('node:child_process');
+const bin = (args, vars = {}) => spawnSync(process.execPath, [BIN, ...args], { env: envWith(vars), encoding: 'utf8' });
+
+test('the help lists every command, and asking for it runs nothing', () => {
+  const home = tmp('nc-help-');
+  const help = bin(['--help']);
+  assert.equal(help.status, 0);
+  for (const name of ['start', 'stop', 'install-ana', 'uninstall-ana', '--data', '--no-open', '--cwd']) assert.ok(help.stdout.includes(name), name);
+  for (const args of [[], ['-h'], ['help'], ['install-ana', '--help'], ['uninstall-ana', '-h'], ['start', '--help']]) {
+    const r = bin(args, { ANA_HOME: home, NODE_CODE_DATA: home });
+    assert.deepEqual([r.status, r.stdout], [0, help.stdout], args.join(' '));
+  }
+  assert.deepEqual(fs.readdirSync(home), []);
+});
+
+test('an unknown command is named, with the help', () => {
+  const r = bin(['strat']);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^node-code: there is no command "strat"\./);
+  assert.match(r.stderr, /install-ana/);
+});
+
+function installed() {
+  const home = tmp('nc-uninstall-');
+  const out = bin(['install-ana'], { ANA_HOME: home });
+  assert.match(out.stdout, /uninstall-ana/, 'says how to undo it');
+  return { home, dir: path.join(home, 'plugins/node-code'), run: () => bin(['uninstall-ana'], { ANA_HOME: home }) };
+}
+
+test('uninstall-ana removes what install-ana wrote, with what Python made of it, and nothing else', () => {
+  const { home, dir, run } = installed();
+  fs.mkdirSync(path.join(home, 'plugins/other'));
+  fs.mkdirSync(path.join(dir, '__pycache__'));
+  for (const f of ['__init__.cpython-312.pyc', '__init__.cpython-313.opt-1.pyc']) fs.writeFileSync(path.join(dir, '__pycache__', f), '');
+  const r = run();
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^Removed the node-code plugin from /);
+  assert.deepEqual(fs.readdirSync(path.join(home, 'plugins')), ['other']);
+  const again = run();
+  assert.equal(again.status, 0);
+  assert.match(again.stdout, /not installed/);
+});
+
+test('uninstall-ana also removes what an earlier version installed', () => {
+  const { dir, run } = installed();
+  const { command } = JSON.parse(fs.readFileSync(path.join(dir, 'command.json'), 'utf8'));
+  fs.writeFileSync(path.join(dir, 'command.json'), JSON.stringify({ command }));
+  assert.equal(run().status, 0);
+  assert.ok(!fs.existsSync(dir));
+});
+
+test('uninstall-ana removes the plugin of another version by what was noted at install', () => {
+  const { dir, run } = installed();
+  const note = JSON.parse(fs.readFileSync(path.join(dir, 'command.json'), 'utf8'));
+  const other = '# another version\n';
+  fs.writeFileSync(path.join(dir, '__init__.py'), other);
+  note.plugin_sha256 = require('node:crypto').createHash('sha256').update(other).digest('hex');
+  fs.writeFileSync(path.join(dir, 'command.json'), JSON.stringify(note));
+  assert.equal(run().status, 0);
+});
+
+const STRANGE = {
+  'a file of its own': (dir) => fs.writeFileSync(path.join(dir, 'notes.txt'), 'mine'),
+  'a changed plugin': (dir) => fs.appendFileSync(path.join(dir, '__init__.py'), '# mine\n'),
+  'another command': (dir) => fs.writeFileSync(path.join(dir, 'command.json'), '{"command":["/bin/mine"]}'),
+  'a command.json that is no JSON': (dir) => fs.writeFileSync(path.join(dir, 'command.json'), 'mine'),
+  'a strange cache': (dir) => { fs.mkdirSync(path.join(dir, '__pycache__')); fs.writeFileSync(path.join(dir, '__pycache__/mine.pyc'), ''); },
+  'a linked file': (dir) => { fs.renameSync(path.join(dir, '__init__.py'), `${dir}.py`); fs.symlinkSync(`${dir}.py`, path.join(dir, '__init__.py')); },
+  'a linked folder': (dir) => { fs.renameSync(dir, `${dir}-real`); fs.symlinkSync(`${dir}-real`, dir); },
+};
+for (const [name, change] of Object.entries(STRANGE)) {
+  test(`uninstall-ana removes nothing when it finds ${name}`, () => {
+    const { dir, run } = installed();
+    change(dir);
+    const before = fs.readdirSync(dir, { recursive: true });
+    const r = run();
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /Nothing was removed/);
+    assert.deepEqual(fs.readdirSync(dir, { recursive: true }), before);
+  });
+}
+
 test('an unknown --agent is a no-op that exits 0', async (t) => {
   const root = tmp('nc-bogus-');
   const data = tmp('nc-bogus-data-');

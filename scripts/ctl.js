@@ -132,7 +132,7 @@ async function main() {
   const root = findRoot(flag('--cwd') || process.cwd());
   if (cmd === 'start') await start(dataDir, root, rest.includes('--no-open'));
   else if (cmd === 'stop') await stop(dataDir, root);
-  else console.log('usage: node-code start|stop [--data <dir>]');
+  else console.log(require('./help'));
 }
 
 main();

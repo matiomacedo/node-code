@@ -12,7 +12,7 @@ Requires Node 20 or later (tested on 24), and Claude Code 2.1.318, Copilot CLI 1
 
 ### The `node-code` command
 
-Starts and stops the map from a terminal, at no token cost. Copilot CLI, OpenCode and Ana need it; for Claude Code it is optional.
+Starts and stops the map from a terminal, at no token cost; `node-code --help` lists its commands. Copilot CLI, OpenCode and Ana need it; for Claude Code it is optional.
 
 ```bash
 npm install -g github:matiomacedo/node-code
@@ -76,7 +76,7 @@ Install the plugin into Ana's plugin folder (`$ANA_HOME/plugins`, by default `~/
 node-code install-ana
 ```
 
-The plugin runs the hook with the absolute paths of `node` and node-code recorded at install, because Ana.app starts its backend with the bare macOS `PATH`, where neither is found. Run `node-code install-ana` again if you update or move node-code or change Node versions. An older plugin still works, but its subagents show as plain sessions.
+The plugin runs the hook with the absolute paths of `node` and node-code recorded at install, because Ana.app starts its backend with the bare macOS `PATH`, where neither is found. Run `node-code install-ana` again if you update or move node-code or change Node versions. `node-code uninstall-ana` removes the plugin again; it removes nothing if it finds files in the plugin's folder that `install-ana` didn't write, or that were changed. An older plugin still works, but its subagents show as plain sessions.
 
 ### Differences from Claude Code
 
