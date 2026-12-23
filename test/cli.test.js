@@ -70,6 +70,32 @@ test('the bin starts and stops a server in NODE_CODE_DATA when no other data dir
   assert.equal(registry.read(data, root), null);
 });
 
+// Whoever runs `start` may stop a map that it "started", so a map that ran before
+// is never announced with that word. The address stays the last word of the line.
+test('a running server of another version is restarted, not started', async (t) => {
+  const root = tmp('nc-replace-');
+  const data = tmp('nc-replace-data-');
+  const env = envWith({ NODE_CODE_DATA: data });
+  let asked = '';
+  const old = http.createServer((q, s) => {
+    asked += `${q.method} ${q.url} `;
+    s.end(JSON.stringify({ root, version: '0.1.0', clients: 0 }));
+  });
+  await new Promise((r) => old.listen(0, '127.0.0.1', r));
+  t.after(() => old.close());
+  registry.write(data, { root, port: old.address().port, pid: process.pid, version: '0.1.0', hookToken: 'x', viewerToken: 'y' });
+  const run = (...args) => new Promise((resolve) => {
+    let out = '';
+    const p = spawn('node', [BIN, ...args, '--cwd', root], { env });
+    p.stdout.on('data', (c) => { out += c; });
+    p.on('close', () => resolve(out));
+  });
+  t.after(() => run('stop'));
+  assert.match(await run('start', '--no-open'), /^node-code restarted for \S+: http:\/\/127\.0\.0\.1:\d+\/\?t=\w+\n$/);
+  assert.match(asked, /POST \/shutdown/);
+  assert.match(await run('start', '--no-open'), /^node-code already running for /);
+});
+
 test('start with an empty --data refuses, as before, instead of using NODE_CODE_DATA', () => {
   const root = tmp('nc-emptydata-');
   const data = tmp('nc-emptydata-data-');

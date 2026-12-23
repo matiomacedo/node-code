@@ -83,13 +83,18 @@ function openBrowser(url) {
   spawnSync(cmd, args, { stdio: 'ignore' });
 }
 
+// Prints one word that says whose server this is: "started" only when none ran
+// before, "restarted" when it took the place of one, "already running" for the
+// same one. Ana stops only what it started.
 async function start(dataDir, root, noOpen) {
+  const before = registry.read(dataDir, root);
+  const ranBefore = Boolean(before) && pidAlive(before.pid);
   let up = (await alive(dataDir, root)) || (await waitForBusy(dataDir, root));
   if (up && up.h.version !== version) {
     await request(up.entry, 'POST', '/shutdown');
     up = null;
   }
-  const reused = Boolean(up);
+  const word = up ? 'already running' : ranBefore ? 'restarted' : 'started';
   if (!up) up = await launch(dataDir, root);
   if (!up) {
     console.log(`node-code: server failed to start; see ${path.join(dataDir, 'server.log')}`);
@@ -98,7 +103,7 @@ async function start(dataDir, root, noOpen) {
   }
   const url = pageUrl(up.entry);
   if (!noOpen && up.h.clients === 0) openBrowser(url);
-  console.log(`node-code ${reused ? 'already running' : 'started'} for ${path.basename(root)}: ${url}`);
+  console.log(`node-code ${word} for ${path.basename(root)}: ${url}`);
 }
 
 async function stop(dataDir, root) {
