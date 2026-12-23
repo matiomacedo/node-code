@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { listWorktrees, worktreeOf, isInside } = require('./worktrees');
 
 const serversDir = (dataDir) => path.join(dataDir, 'servers');
 const entryPath = (dataDir, root) =>
@@ -45,12 +46,20 @@ function list(dataDir) {
   return out;
 }
 
-// The first candidate path inside a registered repo decides; nested repos go to
-// the deepest root.
+// The first candidate path inside a registered repo, or inside one of its
+// worktrees, decides. The deepest folder wins, so nested repos get their own
+// calls, and a worktree with its own server keeps them.
 function pickServer(servers, candidates) {
+  const repos = servers.map((server) => ({ server, worktrees: listWorktrees(server.root) }));
   for (const p of candidates) {
-    const inside = servers.filter((s) => p === s.root || p.startsWith(s.root + path.sep));
-    if (inside.length) return inside.reduce((a, b) => (b.root.length > a.root.length ? b : a));
+    let best = null;
+    for (const { server, worktrees } of repos) {
+      const tree = worktreeOf(worktrees, p);
+      const own = isInside(server.root, p) ? server.root.length + 0.5 : 0; // A tie goes to the folder's own server.
+      const depth = Math.max(own, tree ? tree.dir.length : 0);
+      if (depth && (!best || depth > best.depth)) best = { server, depth };
+    }
+    if (best) return best.server;
   }
   return null;
 }

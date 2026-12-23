@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const { worktreeOf, isInside } = require('./worktrees');
 
 // The set of files shown as nodes, and the mapping from any hook path to a node.
 class RepoIndex {
@@ -9,6 +10,7 @@ class RepoIndex {
     this.files = new Map();
     this.dirs = new Map([['.', 1]]);
     this.lower = new Map();
+    this.worktrees = []; // From listWorktrees; the owner keeps it current.
   }
 
   add(rel, meta) {
@@ -37,20 +39,30 @@ class RepoIndex {
 
   relative(abs) {
     if (abs === this.root) return '.';
-    if (!abs.startsWith(this.root + path.sep)) return null;
+    if (!isInside(this.root, abs)) return null;
     return abs.slice(this.root.length + 1).split(path.sep).join('/');
   }
 
-  // Returns {rel, kind} where rel is null outside the repo and kind is
-  // 'file', 'dir', or null for a path in the repo that has no node.
+  // Returns {rel, kind, worktree} where rel is null outside the repo and kind is
+  // 'file', 'dir', or null for a path in the repo that has no node. A path in a
+  // worktree of the repo gives the same place in this checkout, and its name.
   resolve(p, cwd) {
     const abs = path.resolve(cwd || this.root, p);
-    const rel = this.relative(abs) ?? this.relative(realpathOfDeepestExisting(abs));
-    if (rel === null) return { rel: null, kind: null };
+    const plain = this.locate(abs);
+    if (plain.kind) return plain;
+    // A symlink may lead to a file that has a node, or out of the repo.
+    return this.locate(realpathOfDeepestExisting(abs));
+  }
+
+  locate(abs) {
+    const tree = worktreeOf(this.worktrees, abs);
+    const rel = this.relative(tree ? path.join(this.root, path.relative(tree.dir, abs)) : abs);
+    const worktree = tree ? tree.name : null;
+    if (rel === null) return { rel: null, kind: null, worktree };
     const known = this.kindOf(rel);
-    if (known) return { rel, kind: known };
+    if (known) return { rel, kind: known, worktree };
     const canonical = this.lower.get(rel.toLowerCase());
-    return canonical ? { rel: canonical, kind: this.kindOf(canonical) } : { rel, kind: null };
+    return canonical ? { rel: canonical, kind: this.kindOf(canonical), worktree } : { rel, kind: null, worktree };
   }
 
   kindOf(rel) {

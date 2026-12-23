@@ -34,7 +34,7 @@ class ActivityState {
     this.alerts = [];
     this.recentEdits = new Map(); // path -> edit times inside the thrash window
     this.thrashing = new Set();
-    this.failStreaks = new Map(); // session -> {label, count}
+    this.failStreaks = new Map(); // agent -> {label, count}
     this.calls = new Map();
     this.pending = new Map();
     this.feed = [];
@@ -113,17 +113,17 @@ class ActivityState {
     return out;
   }
 
-  // Counts consecutive failures of one Bash command per session. Any other
-  // outcome of a Bash call in that session starts the count again.
+  // Counts consecutive failures of one Bash command per agent. Any other
+  // outcome of a Bash call of that agent starts the count again.
   checkRepeatFail(event) {
     if (event.kind !== 'bash') return [];
-    const streak = this.failStreaks.get(event.session);
+    const streak = this.failStreaks.get(event.agent);
     if (event.status !== 'failed') {
-      this.failStreaks.delete(event.session);
+      this.failStreaks.delete(event.agent);
       return [];
     }
     if (!streak || streak.label !== event.label) {
-      this.failStreaks.set(event.session, { label: event.label, count: 1 });
+      this.failStreaks.set(event.agent, { label: event.label, count: 1 });
       return [];
     }
     streak.count++;
@@ -235,26 +235,26 @@ class ActivityState {
     return { feed: this.feed, touches: Object.fromEntries(this.touches), alerts: this.alerts };
   }
 
-  // Review of one session, or of all of them when session is null. importedBy
+  // Review of a set of agents, or of all of them when agents is null. importedBy
   // is the reverse import graph, for dependents of changed files.
-  summary(session, importedBy) {
-    const events = session ? this.history.filter((e) => e.session === session) : this.history;
+  summary(agents, importedBy) {
+    const events = agents ? this.history.filter((e) => agents.has(e.agent)) : this.history;
     const spots = new Map();
     const read = new Set();
     const seen = new Set(); // Any read, edit or create pulse: Claude has looked at or changed it.
     const changed = { editing: new Set(), created: new Set() };
-    const readBySession = new Map();
+    const readByAgent = new Map();
     const editedWithoutRead = new Set();
     const failedCalls = [];
     for (const e of events) {
-      if (!readBySession.has(e.session)) readBySession.set(e.session, new Set());
-      const sessionReads = readBySession.get(e.session);
+      if (!readByAgent.has(e.agent)) readByAgent.set(e.agent, new Set());
+      const ownReads = readByAgent.get(e.agent);
       const heat = new Set(e.touched);
       for (const { path, status } of e.pulses) {
         if (status === 'reading' || changed[status]) seen.add(path);
         // A file Claude wrote in full counts as read for later edits.
-        if ((status === 'reading' && e.tool === 'Read') || status === 'created') sessionReads.add(path);
-        if (status === 'editing' && EDIT_TOOLS.has(e.tool) && !sessionReads.has(path)) editedWithoutRead.add(path);
+        if ((status === 'reading' && e.tool === 'Read') || status === 'created') ownReads.add(path);
+        if (status === 'editing' && EDIT_TOOLS.has(e.tool) && !ownReads.has(path)) editedWithoutRead.add(path);
         if (!heat.has(path)) continue;
         if (!spots.has(path)) spots.set(path, { path, reads: 0, edits: 0, fails: 0 });
         const s = spots.get(path);
@@ -279,7 +279,7 @@ class ActivityState {
     const endedAt = events.length ? events[events.length - 1].ts : null;
     const total = (s) => s.reads + s.edits + s.fails;
     return {
-      session: session || null,
+      agents: agents ? [...agents] : null,
       startedAt,
       endedAt,
       durationMs: events.length ? endedAt - startedAt : 0,

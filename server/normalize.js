@@ -1,5 +1,6 @@
 'use strict';
 const path = require('node:path');
+const { identify } = require('./agents');
 
 const PHASE = { PreToolUse: 'start', PostToolUse: 'end', PostToolUseFailure: 'fail' };
 const READ_ONLY = new Set(['cat', 'head', 'tail', 'less', 'more', 'wc', 'nl', 'bat']);
@@ -27,7 +28,7 @@ function searchTargets(msg, index) {
   return found.filter(Boolean);
 }
 
-function bashReadTargets(command, cwd, index) {
+function bashReadFiles(command, cwd, index) {
   if (!command || SHELL_WRITES.test(command)) return [];
   const words = command.split('|')[0].trim().split(/\s+/);
   const isSedPrint = words[0] === 'sed' && words[1] === '-n';
@@ -35,12 +36,11 @@ function bashReadTargets(command, cwd, index) {
   return words.slice(1)
     .filter((w) => !w.startsWith('-'))
     .map((w) => index.resolve(w, cwd))
-    .filter((r) => r.kind === 'file')
-    .map((r) => ({ path: r.rel, action: 'read', heat: false }));
+    .filter((r) => r.kind === 'file');
 }
 
 function bashTargets(msg, index) {
-  if (!msg.changed) return bashReadTargets(msg.command, msg.cwd, index);
+  if (!msg.changed) return bashReadFiles(msg.command, msg.cwd, index).map((r) => ({ path: r.rel, action: 'read', heat: false }));
   const created = new Set(msg.changed.created);
   return msg.changed.files
     .map((f) => target(index, f, msg.cwd, created.has(f) ? 'create' : 'edit', true))
@@ -79,18 +79,39 @@ function describe(msg, index) {
   }
 }
 
-// Turns an extracted hook message into a repo-relative activity event.
+// The files a finished call read or edited, for finding overlaps: {path, action,
+// worktree}. Unlike targets it holds files that have no node, such as one that is
+// new in a worktree, and leaves out what a search only came across.
+function fileTouches(msg, index, { kind }) {
+  const isEdit = kind === 'edit' || (kind === 'bash' && msg.changed);
+  if (!isEdit && kind !== 'read' && kind !== 'bash') return [];
+  const files = kind === 'bash' && !isEdit ? bashReadFiles(msg.command, msg.cwd, index)
+    : (isEdit && msg.changed ? msg.changed.files : [msg.filePath]).filter(Boolean).map((f) => index.resolve(f, msg.cwd));
+  return files.filter((r) => r.rel !== null && r.kind !== 'dir')
+    .map((r) => ({ path: r.rel, action: isEdit ? 'edit' : 'read', worktree: r.worktree }));
+}
+
+// Turns an extracted hook message into a repo-relative activity event. agent is
+// the key of who, the agent that made the call.
 function normalize(msg, index) {
   let phase = PHASE[msg.event];
   if (phase === 'fail' && msg.interrupt) phase = 'interrupt';
+  const who = identify(msg);
+  const what = describe(msg, index);
+  const touches = phase === 'end' ? fileTouches(msg, index, what) : [];
+  // A file's own worktree says more than the folder the agent was started in.
+  const place = msg.filePath ? index.resolve(msg.filePath, msg.cwd) : index.resolve('.', msg.cwd);
   return {
     id: msg.id,
     phase,
     tool: msg.tool,
     session: msg.session,
-    agent: msg.agentType || msg.agent,
+    agent: who.key,
+    who,
+    worktree: place.worktree,
     error: msg.error,
-    ...describe(msg, index),
+    touches,
+    ...what,
   };
 }
 

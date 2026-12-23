@@ -4,10 +4,10 @@ absolute path: Ana.app starts its backend with the bare macOS PATH.
 
 Each file, search and shell tool call is piped to `node-code hook --agent ana`,
 which maps it and sends it to the graph server for this repository, if one is
-running. What leaves Ana: paths, search patterns, commands, grep/glob results,
-the first 300 characters of a failed call's error, and only the exit code of a
-failed shell command. This must never affect Ana, so every failure is ignored
-and nothing is awaited on the tool's path.
+running. What leaves Ana: session ids, a subagent's name, paths, search patterns,
+commands, grep/glob results, the first 300 characters of a failed call's error,
+and only the exit code of a failed shell command. This must never affect Ana, so
+every failure is ignored and nothing is awaited on the tool's path.
 """
 
 from __future__ import annotations
@@ -94,7 +94,7 @@ class NodeCodePlugin(AnaPlugin):
     def manifest(self) -> PluginManifest:
         return PluginManifest(
             name="node-code",
-            version="0.3.3",
+            version="0.4.0",
             description="Shows Ana's file activity in the node-code graph",
             hooks=[PluginHook.TOOL_EXECUTE_BEFORE, PluginHook.TOOL_EXECUTE_AFTER],
         )
@@ -129,7 +129,7 @@ class NodeCodePlugin(AnaPlugin):
 
     @staticmethod
     def _payload(phase: str, tool: str, args: dict[str, Any], call_id: str) -> dict[str, Any]:
-        return {
+        payload = {
             "phase": phase,
             "directory": str(args.get("_project_dir") or ""),
             "session": str(args.get("_session_id") or ""),
@@ -137,6 +137,11 @@ class NodeCodePlugin(AnaPlugin):
             "tool": tool,
             "args": public_args(tool, args),
         }
+        # Only a subagent's calls have these, and only in newer versions of Ana.
+        for key, arg in (("parent_session", "_parent_session"), ("agent_name", "_agent_name")):
+            if args.get(arg):
+                payload[key] = str(args[arg])[:MAX_TEXT]
+        return payload
 
     def _send(self, payload: dict[str, Any]) -> None:
         if self._command is None:

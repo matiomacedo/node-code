@@ -111,7 +111,7 @@ function createHandler(app, { hookToken, viewerToken }, webDir) {
         return found ? json(res, 200, found) : json(res, 404, { error: 'unknown node' });
       }
       if (route === 'GET /api/insights') return json(res, 200, app.insights());
-      if (route === 'GET /api/summary') return json(res, 200, app.summary(url.searchParams.get('session')));
+      if (route === 'GET /api/summary') return json(res, 200, app.summary(url.searchParams.get('session'), url.searchParams.getAll('agent')));
       if (route === 'GET /api/git-heat') return json(res, 200, await app.gitHeat());
       if (route === 'POST /api/heat/reset') {
         app.resetHeat();

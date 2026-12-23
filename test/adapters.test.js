@@ -247,6 +247,13 @@ test('opencode', async (t) => {
     assert.match(end.error, /exit code 1/);
   });
 
+  await t.test('a subagent session has its agent as name, a main session none', () => {
+    const raw = find('after', 'read');
+    assert.equal(run(opencode, raw).who.name, '', 'build is the main mode');
+    const { who } = run(opencode, { ...raw, event: { ...raw.event, sessionID: 'child', agent: 'explore' } });
+    assert.deepEqual([who.key, who.name, who.parent], ['child', 'explore', null]);
+  });
+
   await t.test('a tool error is a failure with its message', () => {
     const end = ev('after', 'read', (e) => e.status === 'error');
     assert.equal(end.phase, 'fail');
@@ -294,6 +301,16 @@ test('ana', async (t) => {
     const end = ev('after', 'glob');
     assert.equal(end.kind, 'search');
     assert.deepEqual(paths(end), ['read .', 'read src/a.js', 'read src/b.js']);
+  });
+
+  await t.test('a subagent has its name and the session that started it', () => {
+    const raw = { ...find('after', 'read_file'), session: 'child', parent_session: 'ses_ana_1', agent_name: 'reviewer' };
+    assert.deepEqual(run(ana, raw).who, { key: 'child', session: 'child', agent: null, name: 'reviewer', parent: 'ses_ana_1' });
+  });
+
+  await t.test('a payload of an older plugin is a session without a name', () => {
+    const { who } = ev('after', 'read_file');
+    assert.deepEqual([who.key, who.name, who.parent], ['ses_ana_1', '', null]);
   });
 
   await t.test('edit_file and multi_edit are edits of their file', () => {

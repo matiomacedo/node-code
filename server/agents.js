@@ -1,0 +1,89 @@
+'use strict';
+// Who is working: one agent per session, and one per subagent inside a session.
+// Claude Code runs subagents inside the session (agent_id); Ana gives each its
+// own session and names the parent's.
+
+const MAX_ID = 200;
+const MAX_NAME = 60;
+// Control characters and the ones that reorder text, which could make a name
+// look like something else in the page.
+const UNPRINTABLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]+/g;
+
+const id = (v) => (typeof v === 'string' ? v.replaceAll('\0', '').slice(0, MAX_ID) : '');
+const cleanName = (v) => (typeof v === 'string' ? v.replace(UNPRINTABLE, ' ').trim().slice(0, MAX_NAME) : '');
+
+// {key, session, agent, name, parent}; an empty name means the tool gave none.
+function identify(msg) {
+  const session = id(msg.session);
+  const agent = id(msg.agent);
+  if (agent) return { key: `${session}/${agent}`, session, agent, name: cleanName(msg.agentType), parent: session };
+  const parent = id(msg.parentSession);
+  return { key: session, session, agent: null, name: cleanName(msg.agentName), parent: parent && parent !== session ? parent : null };
+}
+
+class Agents {
+  constructor() {
+    this.byKey = new Map();
+    this.sessions = 0;
+    this.names = new Map(); // name -> how many agents have it
+  }
+
+  // The record for an identity, made on first sight. index decides the colour,
+  // so it never changes.
+  see(who) {
+    const known = this.byKey.get(who.key);
+    if (known) {
+      if (who.name && !known.named) Object.assign(known, { name: this.unique(who.name), named: true });
+      if (who.parent && !known.parent && !this.isAncestor(who.key, who.parent)) known.parent = this.see(this.bare(who.parent)).key;
+      return known;
+    }
+    const parent = who.parent === null ? null : this.see(this.bare(who.parent)).key;
+    const record = {
+      key: who.key, session: who.session, agent: who.agent, parent,
+      name: who.name ? this.unique(who.name) : `Session ${++this.sessions}`,
+      named: Boolean(who.name),
+      index: this.byKey.size,
+      worktree: null,
+      lastPath: null,
+      lastAt: null,
+    };
+    this.byKey.set(who.key, record);
+    return record;
+  }
+
+  bare(session) {
+    return { key: session, session, agent: null, name: '', parent: null };
+  }
+
+  // Two subagents of one type would otherwise look the same in the list.
+  unique(name) {
+    const n = (this.names.get(name) || 0) + 1;
+    this.names.set(name, n);
+    return n === 1 ? name : `${name} ${n}`;
+  }
+
+  // Notes what an agent did last.
+  worked(key, { path, worktree }, now) {
+    const a = this.byKey.get(key);
+    if (!a) return;
+    if (path) a.lastPath = path;
+    a.worktree = worktree;
+    a.lastAt = now;
+  }
+
+  isAncestor(ancestor, key) {
+    for (let p = this.byKey.get(key)?.parent; p != null; p = this.byKey.get(p)?.parent) if (p === ancestor) return true;
+    return false;
+  }
+
+  // An agent and every agent under it.
+  family(key) {
+    return new Set([key, ...[...this.byKey.keys()].filter((k) => this.isAncestor(key, k))]);
+  }
+
+  list() {
+    return [...this.byKey.values()];
+  }
+}
+
+module.exports = { Agents, identify };

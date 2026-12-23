@@ -119,4 +119,4 @@ function insights(deps, importedBy, files) {
   return { cycles: cycles(deps), hubs, orphans };
 }
 
-module.exports = { dependents, shortestPath, cycles, insights };
+module.exports = { importsOf, dependents, shortestPath, cycles, insights };

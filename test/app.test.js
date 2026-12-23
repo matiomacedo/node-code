@@ -203,13 +203,80 @@ test('git heat counts recent commits per indexed file', async (t) => {
   assert.deepEqual(await app.gitHeat(), { available: true, since: '90 days', counts: { 'a.ts': 2, 'b.ts': 1 } });
 });
 
-test('history lists sessions and agents seen', async (t) => {
+test('history keeps the agent of every event', async (t) => {
   const { app } = await setup(t);
   app.state.apply({ ...editOf('x', 'a.ts'), agent: 'Explore' }, 1);
   app.state.apply({ ...editOf('y', 'a.ts'), session: 's2' }, 2);
   const h = app.history();
   assert.equal(h.startedAt, app.startedAt);
   assert.deepEqual(h.events.map((e) => e.id), ['x', 'y']);
-  assert.deepEqual(h.sessions, ['s', 's2']);
-  assert.deepEqual(h.agents, ['Explore']);
+  assert.deepEqual(h.events.map((e) => e.agent), ['Explore', undefined]);
+});
+
+// Agents ------------------------------------------------------------------
+const hookOf = (root, id, tool, file, over = {}) => ({ event: 'PostToolUse', id, tool, session: 's1', cwd: root, filePath: path.join(root, file), ...over });
+
+test('a page gets each call with its agent, and a new page the agents and overlaps so far', async (t) => {
+  const { app, root } = await setup(t);
+  const c = client();
+  app.clients.add(c);
+  await app.onHook(hookOf(root, '1', 'Read', 'a.ts'), 1);
+  await app.onHook(hookOf(root, '2', 'Edit', 'a.ts', { agent: 'x', agentType: 'Explore' }), 1);
+  await app.onHook(hookOf(root, '3', 'Edit', 'a.ts', { session: 's2' }), 1);
+  assert.deepEqual(events(c, 'activity').map((a) => [a.entry.agent, a.agent.name, a.agent.parent, a.agent.lastPath]),
+    [['s1', 'Session 1', null, 'a.ts'], ['s1/x', 'Explore', 's1', 'a.ts'], ['s2', 'Session 2', null, 'a.ts']]);
+  assert.ok(events(c, 'activity').every((a) => a.event.agent === a.entry.agent));
+  const found = events(c, 'overlap').map((o) => [o.severity, ...o.agents]);
+  assert.deepEqual(found, [['note', 's2', 's1'], ['warning', 's2', 's1/x']], 's1 only read what its subagent wrote');
+  const snap = app.snapshot();
+  assert.deepEqual(snap.agents.map((a) => a.index), [0, 1, 2]);
+  assert.equal(snap.overlaps.length, 2);
+});
+
+test('repeated and late events add no agent activity', async (t) => {
+  const { app, root } = await setup(t);
+  await app.onHook(hookOf(root, '1', 'Read', 'a.ts'), 1);
+  const c = client();
+  app.clients.add(c);
+  await app.onHook(hookOf(root, '1', 'Read', 'a.ts'), 1);
+  await app.onHook(hookOf(root, '1', 'Read', 'a.ts', { event: 'PreToolUse' }), 1);
+  assert.equal(c.writes.length, 0);
+});
+
+test('an import added after both edits is found once it is indexed', async (t) => {
+  const { app, root } = await setup(t, { 'a.ts': 'x\n', 'b.ts': 'export const b = 1;\n' });
+  await indexed(app);
+  const c = client();
+  app.clients.add(c);
+  await app.onHook(hookOf(root, '1', 'Edit', 'b.ts'), 1);
+  fs.writeFileSync(path.join(root, 'a.ts'), "import { b } from './b';\n");
+  await app.onHook(hookOf(root, '2', 'Edit', 'a.ts', { session: 's2' }), 1);
+  assert.equal(events(c, 'overlap').length, 0);
+  while (!events(c, 'index').length) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(events(c, 'overlap').map((o) => [o.kind, o.agents, o.files]), [['depends', ['s1', 's2'], ['b.ts', 'a.ts']]]);
+});
+
+test('what a scan finds is credited to nobody when commands of two agents ended', async (t) => {
+  const { app, root } = await setup(t);
+  const bash = (id, session) => app.onHook({ event: 'PostToolUse', tool: 'Bash', id, session, cwd: root, command: 'make' }, 1);
+  await bash('1', 's1');
+  await bash('2', 's2');
+  fs.writeFileSync(path.join(root, 'a.ts'), 'by either');
+  await app.rescan();
+  assert.equal(app.state.stats('a.ts'), undefined);
+  await bash('3', 's2');
+  fs.writeFileSync(path.join(root, 'a.ts'), 'by the second one');
+  await app.rescan();
+  assert.equal(app.state.stats('a.ts').edits, 1);
+  assert.equal(app.agents.byKey.get('s2').lastPath, 'a.ts');
+});
+
+test('a summary covers a session with its subagents, or the agents asked for', async (t) => {
+  const { app, root } = await setup(t);
+  await app.onHook(hookOf(root, '1', 'Read', 'a.ts'), 1);
+  await app.onHook(hookOf(root, '2', 'Read', 'b.ts', { agent: 'x' }), 1);
+  await app.onHook(hookOf(root, '3', 'Read', 'b.ts', { session: 's2' }), 1);
+  await app.onHook(hookOf(root, '4', 'Read', 'b.ts', { session: 'kid', parentSession: 's2' }), 1);
+  const calls = (...args) => app.summary(...args).calls;
+  assert.deepEqual([calls(null), calls('s1'), calls('s2'), calls(null, ['s2']), calls('s1', ['s1/x', 's2'])], [4, 2, 2, 1, 1]);
 });

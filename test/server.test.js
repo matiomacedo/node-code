@@ -244,9 +244,9 @@ test('server end to end through the real hook script', async (t) => {
     assert.deepEqual(ins.hubs[0], { path: 'src/b.ts', count: 2 });
     const history = (await get(`/api/history?t=${t1}`)).body;
     assert.ok(history.events.some((e) => e.id === 'read1'));
-    assert.deepEqual(history.sessions, ['s1']);
+    assert.deepEqual([...new Set(history.events.map((e) => e.agent))], ['s1']);
     const summary = (await get(`/api/summary?t=${t1}&session=s1`)).body;
-    assert.equal(summary.session, 's1');
+    assert.deepEqual(summary.agents, ['s1']);
     assert.deepEqual(summary.created, ['src/bash.txt', 'src/new.ts']);
     assert.ok(summary.failedCalls.some((f) => f.error === 'no match'));
     assert.deepEqual((await get(`/api/git-heat?t=${t1}`)).body, { available: false, since: '90 days', counts: {} });
@@ -341,6 +341,32 @@ test('start waits for a live but busy server instead of launching a second one',
   assert.ok(Date.now() - started >= 2000, 'waited for the busy server first');
   assert.match(out, /started/);
   execFileSync('node', [path.join(PLUGIN, 'scripts/ctl.js'), 'stop', '--data', data, '--cwd', root]);
+});
+
+test('a call in a worktree reaches the main checkout and changes nothing in its tree', async (t) => {
+  const ctx = setup();
+  t.after(() => execFileSync('node', [path.join(PLUGIN, 'scripts/ctl.js'), 'stop', '--data', ctx.data, '--cwd', ctx.root]));
+  const git = (...args) => execFileSync('git', ['-c', 'user.email=a@b', '-c', 'user.name=a', ...args], { cwd: ctx.root, stdio: 'pipe' });
+  git('init', '-q');
+  git('add', '.');
+  git('commit', '-qm', 'one');
+  const tree = path.join(ctx.data, 'fix');
+  git('worktree', 'add', '-q', tree);
+  fs.writeFileSync(path.join(tree, 'src/new.ts'), 'n');
+  const stream = sse(ctx.entry);
+  t.after(() => stream.close());
+  await stream.next((m) => m.event === 'snapshot');
+  const post = (over) => hook(ctx, base(ctx, { hook_event_name: 'PostToolUse', cwd: tree, ...over }));
+  await post({ tool_name: 'Edit', tool_input: { file_path: path.join(tree, 'src/a.ts') } });
+  const a = await stream.next(isActivity((d) => d.entry.label === 'src/a.ts'));
+  assert.equal(a.data.agent.worktree, 'fix');
+  assert.deepEqual(a.data.pulses, [{ path: 'src/a.ts', status: 'editing' }]);
+  await post({ tool_name: 'Write', tool_input: { file_path: path.join(tree, 'src/new.ts') }, tool_response: { type: 'create' } });
+  await stream.next(isActivity((d) => d.entry.label === 'src/new.ts'));
+  assert.equal((await req(ctx.entry, `/api/file?id=src/new.ts&t=${ctx.entry.viewerToken}`)).status, 404);
+  await hook(ctx, base(ctx, { hook_event_name: 'PostToolUse', session_id: 's2', tool_name: 'Edit', tool_input: { file_path: path.join(ctx.root, 'src/a.ts') } }));
+  const o = await stream.next((m) => m.event === 'overlap');
+  assert.deepEqual([o.data.severity, o.data.separate, o.data.files], ['warning', true, ['src/a.ts']]);
 });
 
 test('pickServer prefers the first path in a repo, and the deepest root', () => {

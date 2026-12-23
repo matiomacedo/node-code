@@ -147,18 +147,34 @@ test('case-insensitive filesystem path maps to the canonical node', () => {
   assert.equal(norm(raw).targets[0].path, 'src/a.ts');
 });
 
+test('overlap touches are finished reads and edits, not searches, failures or starts', () => {
+  const t = (raw) => norm(raw).touches;
+  assert.deepEqual(t(find('PostToolUse', 'Read')), [{ path: 'src/a.ts', action: 'read', worktree: null }]);
+  assert.deepEqual(t(find('PostToolUse', 'Edit')), [{ path: 'src/a.ts', action: 'edit', worktree: null }]);
+  assert.deepEqual(t(find('PostToolUse', 'Bash', (p) => p.tool_input.command === 'cat src/b.py')), [{ path: 'src/b.py', action: 'read', worktree: null }]);
+  for (const [event, tool] of [['PreToolUse', 'Edit'], ['PostToolUse', 'Grep'], ['PostToolUse', 'Glob'], ['PostToolUseFailure', 'Read']]) {
+    assert.deepEqual(t(find(event, tool)), [], `${event} ${tool}`);
+  }
+  const patch = { ...find('PostToolUse', 'Edit'), tool_response: { bashEditDiff: { changedFiles: ['src/a.ts', 'new.ts', '/else/x.ts'], files: [] } } };
+  assert.deepEqual(t(patch).map((x) => x.path), ['src/a.ts', 'new.ts'], 'every file of a patch, also one with no node');
+});
+
 test('failure events map to the fail phase, interrupts to interrupt', () => {
   assert.equal(norm(find('PostToolUseFailure', 'Read', () => true)).phase, 'fail');
   const raw = { ...find('PostToolUseFailure', 'Bash'), is_interrupt: true };
   assert.equal(norm(raw).phase, 'interrupt');
 });
 
-test('subagent calls carry the agent id', () => {
-  assert.ok(norm(find('PreToolUse', 'Read', (p) => p.agent_id)).agent);
+test('subagent calls carry who made them and which session started it', () => {
+  const raw = find('PreToolUse', 'Read', (p) => p.agent_id);
+  const key = `${raw.session_id}/${raw.agent_id}`;
+  const e = norm(raw);
+  assert.equal(e.agent, key);
+  assert.deepEqual(e.who, { key, session: raw.session_id, agent: raw.agent_id, name: 'general-purpose', parent: raw.session_id });
 });
 
 function ev(over) {
-  return { id: 't1', phase: 'start', tool: 'Read', kind: 'read', session: 's', label: 'src/a.ts',
+  return { id: 't1', phase: 'start', tool: 'Read', kind: 'read', session: 's', agent: over?.session ?? 's', label: 'src/a.ts',
     targets: [{ path: 'src/a.ts', action: 'read', heat: true }], ...over };
 }
 
@@ -359,7 +375,7 @@ test('summary reports counts, edited-without-read, unread dependents and failure
   const importedBy = new Map([['a', new Set(['c', 'r'])], ['n', new Set(['d'])]]);
 
   const all = s.summary(null, importedBy);
-  assert.equal(all.session, null);
+  assert.equal(all.agents, null);
   assert.equal(all.startedAt, 10);
   assert.equal(all.endedAt, 50);
   assert.equal(all.durationMs, 40);
@@ -367,13 +383,13 @@ test('summary reports counts, edited-without-read, unread dependents and failure
   assert.deepEqual(all.counts, { read: 2, edited: 2, created: 1, failed: 1 });
   assert.deepEqual(all.edited, ['a', 'b']);
   assert.deepEqual(all.created, ['n']);
-  assert.deepEqual(all.editedWithoutRead, ['b'], 'a read in another session does not count');
+  assert.deepEqual(all.editedWithoutRead, ['b'], 'a read by another agent does not count');
   assert.deepEqual(all.unreadDependents, [{ path: 'c', of: 'a' }, { path: 'd', of: 'n' }]);
   assert.deepEqual(all.failedCalls, [{ ts: 50, label: 'npm test', error: 'exit 1' }]);
   assert.deepEqual(all.hotspots[0], { path: 'a', reads: 1, edits: 1, fails: 0 });
 
-  const s2 = s.summary('s2', importedBy);
-  assert.equal(s2.session, 's2');
+  const s2 = s.summary(new Set(['s2']), importedBy);
+  assert.deepEqual(s2.agents, ['s2']);
   assert.equal(s2.calls, 1);
   assert.deepEqual(s2.edited, []);
 });

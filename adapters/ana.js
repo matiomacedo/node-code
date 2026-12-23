@@ -2,7 +2,8 @@
 // Maps Ana tool events to Claude Code's shape. The plugin in ana/node-code sends
 // { phase: 'before' | 'after', directory, session, id, tool, args, result?, created? },
 // built from Ana's tool.execute.before / tool.execute.after plugin hooks; args keep
-// only paths, patterns and commands. Captured by running Ana's own tools through
+// only paths, patterns and commands. A subagent has its own session and adds
+// parent_session and agent_name; an older Ana or plugin sends neither. Captured by running Ana's own tools through
 // the plugin; see test/fixtures/ana-payloads.jsonl.
 // - Paths are relative to directory, or absolute.
 // - Grep and glob return plain text: grep prints "path:line:text" from the
@@ -58,6 +59,8 @@ function toClaude(raw, { pathExists = () => false } = {}) {
   const hook = hookEvent(raw);
   return {
     session_id: raw.session,
+    parent_session: raw.parent_session,
+    agent_name: raw.agent_name,
     tool_use_id: raw.id,
     cwd: raw.directory,
     tool_name: TOOL_NAMES[raw.tool] ?? raw.tool,

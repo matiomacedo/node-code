@@ -51,6 +51,8 @@ function extract(raw, { pathExists } = {}) {
     session: raw.session_id,
     agent: raw.agent_id,
     agentType: raw.agent_type,
+    agentName: clip(raw.agent_name),
+    parentSession: clip(raw.parent_session),
     cwd: raw.cwd,
     filePath: input.file_path || input.notebook_path,
     searchPath: input.path,

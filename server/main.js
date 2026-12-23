@@ -9,6 +9,9 @@ const registry = require('./registry');
 const { RepoIndex } = require('./repo-index');
 const { normalize } = require('./normalize');
 const { ActivityState } = require('./state');
+const { Agents } = require('./agents');
+const { Overlaps } = require('./overlap');
+const { listWorktrees } = require('./worktrees');
 const { scanRepo, diffScans, acceptsFile, statFile } = require('./scan');
 const { createHandler } = require('./routes');
 const { relatedTests } = require('./related');
@@ -36,17 +39,24 @@ class App {
     this.dataDir = dataDir;
     this.index = new RepoIndex(root);
     this.state = new ActivityState();
+    this.agents = new Agents();
     this.clients = new Set();
     this.startedAt = Date.now();
     this.lastActivity = Date.now();
     this.sniffed = new Map();
     this.deps = new Map();
     this.importedBy = new Map();
+    this.overlaps = new Overlaps({
+      imports: (rel) => graph.importsOf(this.deps, rel),
+      importedBy: (rel) => this.importedBy.get(rel) || new Set(),
+      isAncestor: (a, b) => this.agents.isAncestor(a, b),
+    });
     this.indexing = true;
     this.pendingSync = { added: [], removed: [], changed: [] };
     this.scanning = false;
     this.scanAgain = false;
     this.lastBash = null;
+    this.bashAgents = new Set(); // Whose commands ended since the last scan.
     this.truncated = false;
     this.ready = false;
     this.changedDuringScan = new Set();
@@ -89,6 +99,7 @@ class App {
     this.insightsCache = null;
     this.indexing = false;
     this.broadcast('index', { ready: true });
+    this.reportOverlaps(this.overlaps.recheck(Date.now()));
   }
 
   queueSync(kind, rel) {
@@ -103,17 +114,35 @@ class App {
 
   async onHook(msg, hookAt) {
     this.lastActivity = Date.now();
+    this.index.worktrees = listWorktrees(this.root);
     const finished = msg.event === 'PostToolUse';
     if (finished && FILE_TOOLS.has(msg.tool) && msg.filePath) await this.refreshFile(msg.filePath, msg.cwd);
     if (finished && msg.changed) {
       for (const f of msg.changed.files) await this.refreshFile(f, msg.cwd);
     }
-    const out = this.state.apply(normalize(msg, this.index), Date.now());
-    if (out) this.publish(out, hookAt);
-    if (msg.tool === 'Bash' && msg.event !== 'PreToolUse' && this.ready) {
+    const ev = normalize(msg, this.index);
+    const now = Date.now();
+    const out = this.state.apply(ev, now);
+    if (!out) return; // A repeated or late event.
+    this.agents.see(ev.who);
+    // A search's folder isn't a file the agent is at.
+    this.agents.worked(ev.agent, { path: ev.kind === 'search' ? null : ev.touches[0]?.path ?? ev.targets[0]?.path, worktree: ev.worktree }, now);
+    this.publish(out, hookAt);
+    this.touchFiles(ev.agent, ev.touches, now);
+    // What a command changed in a worktree isn't in this checkout to be found.
+    if (msg.tool === 'Bash' && msg.event !== 'PreToolUse' && this.ready && !ev.worktree) {
       this.lastBash = msg.id;
+      this.bashAgents.add(ev.agent);
       this.scheduleRescan();
     }
+  }
+
+  touchFiles(agent, touches, now) {
+    for (const t of touches) this.reportOverlaps(this.overlaps.touch({ agent, ...t }, now));
+  }
+
+  reportOverlaps(overlaps) {
+    for (const o of overlaps) this.broadcast('overlap', o);
   }
 
   publish({ entry, pulses, touched, event, alerts = [] }, hookAt) {
@@ -125,14 +154,14 @@ class App {
     const changed = pulses.find((p) => p.status === 'editing' || p.status === 'created');
     if (!this.indexing && changed) entry.impact = graph.dependents(changed.path, this.importedBy).dependents.length;
     // event is the history record, so pages extend their copy without refetching it.
-    this.broadcast('activity', { entry, pulses, stats, hookAt, event });
+    this.broadcast('activity', { entry, pulses, stats, hookAt, event, agent: this.agents.byKey.get(entry.agent) });
     for (const a of alerts) this.broadcast('alert', a);
   }
 
   // Keeps the node for a file Claude just changed in sync, creating it if needed.
   async refreshFile(file, cwd) {
-    const { rel, kind } = this.index.resolve(file, cwd);
-    if (rel === null) return;
+    const { rel, kind, worktree } = this.index.resolve(file, cwd);
+    if (rel === null || worktree) return; // This checkout's own file did not change.
     if (kind === 'file') {
       const meta = await statFile(this.root, rel, this.sniffed);
       if (meta) {
@@ -159,8 +188,10 @@ class App {
     if (this.scanning) { this.scanAgain = true; return; }
     this.scanning = true;
     this.changedDuringScan.clear();
-    const bashId = this.lastBash;
+    // What several agents' commands changed could be any one's, so nobody is credited.
+    const bashId = this.bashAgents.size > 1 ? null : this.lastBash;
     this.lastBash = null;
+    this.bashAgents.clear();
     try {
       const { files, truncated } = await this.scan({ sniffed: this.sniffed });
       this.truncated = truncated;
@@ -200,7 +231,11 @@ class App {
     }
     if (bashId && treeChanges + modified.length <= BULK_CHANGE) {
       const out = this.state.attribute(bashId, { edited: modified, created: added }, Date.now());
-      if (out) this.publish(out);
+      if (out) {
+        this.agents.worked(out.entry.agent, { path: out.touched[0], worktree: null }, Date.now());
+        this.publish(out);
+        this.touchFiles(out.entry.agent, out.touched.map((p) => ({ path: p, action: 'edit' })), Date.now());
+      }
     }
   }
 
@@ -213,6 +248,8 @@ class App {
       indexing: this.indexing,
       truncated: this.truncated,
       ...this.state.snapshot(),
+      agents: this.agents.list(),
+      overlaps: this.overlaps.list(),
     };
   }
 
@@ -243,9 +280,7 @@ class App {
   }
 
   history() {
-    const events = this.state.history;
-    const distinct = (key) => [...new Set(events.map((e) => e[key]).filter(Boolean))];
-    return { startedAt: this.startedAt, events, sessions: distinct('session'), agents: distinct('agent') };
+    return { startedAt: this.startedAt, events: this.state.history };
   }
 
   // Ids below are looked up in the index and never used to build a path.
@@ -264,8 +299,14 @@ class App {
     return { ...this.insightsCache, indexing: this.indexing };
   }
 
-  summary(session) {
-    return this.state.summary(session || null, this.importedBy);
+  // Of a session with its subagents, of the agents listed, of what is in both, or of all.
+  summary(session, agents = []) {
+    let keys = agents.length ? new Set(agents) : null;
+    if (session) {
+      const family = this.agents.family(session);
+      keys = keys ? new Set([...keys].filter((k) => family.has(k))) : family;
+    }
+    return this.state.summary(keys, this.importedBy);
   }
 
   // Commit counts per indexed file over recent history; unavailable outside git.
