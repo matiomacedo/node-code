@@ -81,6 +81,15 @@ test('a jump to a node the worker has not returned yet lands when it arrives', (
   assert.equal(r.cam.y, 300);
 });
 
+test('a jump puts the node in the middle of what the panel leaves free', () => {
+  const r = make();
+  show(r, ['a'], [500, 300]);
+  r.focusOn('a', 400);
+  r.focus.until = 0;
+  runFrame();
+  assert.equal(Math.round(r.toScreen(500, 300).x), (r.w - 400) / 2);
+});
+
 test('a jump to a node that never arrives gives up and the render loop stops', () => {
   const r = make();
   show(r, ['a'], [0, 0]);

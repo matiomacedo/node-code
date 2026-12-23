@@ -304,13 +304,14 @@ function select(id) {
   }
 }
 
+const PANEL_WIDTH = 520; // As in style.css.
 function jumpTo(path) {
   // One without a node may be in a worktree, or gone; the panel says which.
   if (!tree.files.has(path) && !tree.folders.has(path)) { select(path); return; }
   const before = tree.nearestVisible(path);
   tree.reveal(path);
   if (before !== path) rebuildGraph();
-  renderer.focusOn(path);
+  renderer.focusOn(path, tree.files.has(path) && innerWidth > 720 ? PANEL_WIDTH : 0);
   if (tree.files.has(path)) select(path);
   else if (selected) select(null);
 }

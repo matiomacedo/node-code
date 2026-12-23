@@ -236,12 +236,13 @@ export class Renderer {
     this.neighbours = set;
   }
 
-  focusOn(id) {
+  // rightInset is how many pixels at the right are covered.
+  focusOn(id, rightInset = 0) {
     this.autoFit = false;
     const now = performance.now();
     // The node may not exist until the worker returns the new graph, so wait for
     // it a little before giving up.
-    this.focus = { id, until: now + (this.reducedMotion ? 0 : 900), giveUpAt: now + 3000 };
+    this.focus = { id, rightInset, until: now + (this.reducedMotion ? 0 : 900), giveUpAt: now + 3000 };
     this.invalidate();
   }
 
@@ -305,20 +306,20 @@ export class Renderer {
       return;
     }
     if (now > this.focus.until) {
-      this.centerNow(i);
+      this.centerNow(i, this.focus.rightInset);
       this.focus = null;
       return;
     }
     const k = Math.max(this.cam.k, 1.5);
     this.cam.k += (k - this.cam.k) * 0.14;
-    this.cam.x += (this.pos[i * 2] - this.cam.x) * 0.14;
+    this.cam.x += (this.pos[i * 2] + this.focus.rightInset / 2 / this.cam.k - this.cam.x) * 0.14;
     this.cam.y += (this.pos[i * 2 + 1] - this.cam.y) * 0.14;
   }
 
-  centerNow(i) {
-    this.cam.x = this.pos[i * 2];
-    this.cam.y = this.pos[i * 2 + 1];
+  centerNow(i, rightInset) {
     this.cam.k = Math.max(this.cam.k, 1.5);
+    this.cam.x = this.pos[i * 2] + rightInset / 2 / this.cam.k;
+    this.cam.y = this.pos[i * 2 + 1];
   }
 
   // Hit testing ----------------------------------------------------------
