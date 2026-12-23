@@ -167,3 +167,13 @@ test('a branch that Git keeps elsewhere, or has no commit of, is not taken for a
   fresh.uncommitted = async () => () => false; // Git itself can't read this imitation.
   assert.deepEqual(await fresh.merged(edits, await fresh.commits(['a'])), [false]);
 });
+
+test('a stashed edit is not merged', async () => {
+  const r = setup();
+  r.write('a', 'f', `${LINES}a\n`);
+  r.write('a', 'new', 'n');
+  r.at('a', 'stash', '-u');
+  assert.deepEqual([await r.is('a'), await r.is('a', 'new'), await r.is('a', 'other')], [false, false, true]);
+  r.at('a', 'stash', 'drop');
+  assert.equal(await r.is('a'), true, 'nothing is left to merge');
+});

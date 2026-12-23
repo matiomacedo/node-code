@@ -20,6 +20,7 @@ class Merges {
   constructor(root) {
     this.root = root;
     this.heads = new Map(); // worktree -> the branches it had out, or commit, the present one last
+    this.since = Math.floor(Date.now() / 1000); // Older stashes hold no edit that was seen.
   }
 
   // Remembers a worktree's branch, to know it when the worktree has been removed or
@@ -85,6 +86,7 @@ class Merges {
     const dirs = new Map([[null, this.root], ...listWorktrees(this.root).map((w) => [w.name, w.dir])]);
     const uncommitted = new Map();
     for (const [w, names] of files) uncommitted.set(w, await this.uncommitted(dirs.get(w), names));
+    const stashed = await this.stashed(edits.map((e) => e.file));
     const known = new Map();
     const lacks = (worktree, from, into) => {
       const key = `${from} ${into} ${worktree}`;
@@ -94,7 +96,7 @@ class Merges {
     const out = [];
     for (const { worktree, file, others = [] } of edits) {
       const from = commits.get(worktree);
-      const settled = from !== undefined && !uncommitted.get(worktree)(file);
+      const settled = from !== undefined && !uncommitted.get(worktree)(file) && !stashed.has(file);
       let done = settled && !from.length;
       for (const into of new Set([null, ...others].map((w) => commits.get(w)?.at(-1)))) {
         if (done || !settled || !into) continue;
@@ -113,6 +115,16 @@ class Merges {
     const out = await gitStatus(dir, ['--porcelain', '-z', '--no-renames', '--untracked-files=all', '--ignored', ...pathspec(files)], LIMITS);
     const names = split(out).map((line) => canon(line.slice(3)));
     return (file) => names.some((n) => n === file || (n.endsWith('/') && file.startsWith(n)));
+  }
+
+  // Those of the files that are in a stash, of whichever checkout: all share them.
+  async stashed(files) {
+    if ((await this.commitOf('refs/stash')) === null) return new Set();
+    const stashes = split(await git(this.root, ['log', '-g', '-z', `--since=@${this.since}`, '--format=%H %P', 'refs/stash'], LIMITS));
+    if (!stashes.length) return new Set();
+    // The third parent, if any, holds the untracked files.
+    const commits = stashes.map((line) => line.split(' ')).flatMap(([id, , , untracked]) => (untracked ? [id, untracked] : [id]));
+    return new Set(split(await git(this.root, [...LOG, '--no-walk', '--first-parent', '-m', '--root', '--name-only', ...commits, ...pathspec(files)], LIMITS)).map(canon));
   }
 
   // Those of the files that commits of from changed and into never had like that.
