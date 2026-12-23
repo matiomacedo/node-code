@@ -19,7 +19,7 @@ async function setup(t, files = { 'a.ts': 'a', 'b.ts': 'b' }) {
   for (const [rel, text] of Object.entries(files)) fs.writeFileSync(path.join(root, rel), text);
   const app = new App(root, data);
   await app.init();
-  t.after(() => { clearTimeout(app.syncTimer); clearTimeout(app.rescanTimer); return app.worker.terminate(); });
+  t.after(() => { clearTimeout(app.syncTimer); clearTimeout(app.rescanTimer); clearTimeout(app.mergeTimer); return app.worker.terminate(); });
   return { app, root };
 }
 
@@ -382,4 +382,69 @@ test('a file that the map leaves out is created in the feed only, in a worktree 
   }
   assert.deepEqual(events(c, 'activity').map((a) => [a.entry.verb, a.pulses]), [['Created', []], ['Created', []]]);
   assert.deepEqual(app.summary(null).created, []);
+});
+
+const both = async ({ app, one, two }) => {
+  fs.writeFileSync(path.join(one, 'a.ts'), 'one\na');
+  fs.writeFileSync(path.join(two, 'a.ts'), 'a\ntwo');
+  await app.onHook(hookOf(one, '1', 'Edit', 'a.ts'), 1);
+  await app.onHook(hookOf(two, '2', 'Edit', 'a.ts', { session: 's2' }), 1);
+};
+
+test('an overlap of two worktrees is over when one of them is merged', async (t) => {
+  const r = await withWorktrees(t);
+  const { app, root, one, c } = r;
+  await both(r);
+  const state = async () => { await app.checkMerged(); return app.overlaps.list().map((o) => Boolean(o.endedAt)); };
+  assert.deepEqual(await state(), [false], 'uncommitted');
+  git(one, 'commit', '-qam', 'by one');
+  assert.deepEqual(await state(), [false], 'unmerged');
+  git(root, 'merge', '-q', 'one');
+  assert.deepEqual(await state(), [true]);
+  const told = events(c, 'overlap');
+  assert.deepEqual([told.length, told[0].endedAt, typeof told[1].endedAt], [2, undefined, 'number']);
+});
+
+test('many calls cost few looks at Git', async (t) => {
+  const r = await withWorktrees(t);
+  const { app, one, two } = r;
+  let looks = 0;
+  const { commits } = app.merges;
+  app.merges.commits = function counted(...args) { looks++; return commits.apply(this, args); };
+  for (let i = 0; i < 20; i++) await app.onHook(command(one, `quiet${i}`, 's1', 'change'), 1);
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  assert.equal(looks, 0, 'none without an overlap');
+  await both(r);
+  for (let i = 0; i < 40; i++) await app.onHook(command(i % 2 ? one : two, `b${i}`, i % 2 ? 's1' : 's2', 'change'), 1);
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  assert.equal(looks, 1);
+});
+
+test('the file panel names the worktrees whose edits are not merged, and shows their changes', async (t) => {
+  const r = await withWorktrees(t);
+  const { app, root, one, two } = r;
+  await both(r);
+  const names = async (id) => (await app.fileSource(id)).worktrees.map((w) => [w.name, w.agents, w.readable]);
+  assert.deepEqual(await names('a.ts'), [['one', ['s1'], true], ['two', ['s2'], true]]);
+  assert.deepEqual(app.fileDetail('a.ts').worktrees.map((w) => w.name), ['one', 'two']);
+  assert.deepEqual(await names('b.ts'), []);
+  git(one, 'commit', '-qam', 'by one');
+  const { text, diff } = await app.fileSource('a.ts', 'one');
+  assert.equal(text, 'one\na');
+  assert.deepEqual(diff.hunks[0].lines.map((l) => l.op + l.text), ['+one', ' a'], 'committed changes too');
+  git(root, 'merge', '-q', 'one');
+  assert.deepEqual(await names('a.ts'), [['two', ['s2'], true]]);
+  for (const bad of ['nope', '../two', 'main checkout']) assert.equal(await app.fileSource('a.ts', bad), null);
+  assert.equal(await app.fileSource('b.ts', 'one'), null, 'nobody changed it there');
+});
+
+test('a file that only a worktree has can be opened there', async (t) => {
+  const { app, one } = await withWorktrees(t);
+  fs.writeFileSync(path.join(one, 'new.ts'), 'n');
+  await app.onHook(hookOf(one, '1', 'Write', 'new.ts', { created: true }), 1);
+  assert.deepEqual([app.fileDetail('new.ts').missing, app.fileDetail('new.ts').worktrees.map((w) => w.name)], [true, ['one']]);
+  const here = await app.fileSource('new.ts');
+  assert.deepEqual([here.missing, here.worktrees.map((w) => w.name)], [true, ['one']]);
+  assert.deepEqual([(await app.fileSource('new.ts', 'one')).text, (await app.fileSource('new.ts', 'one')).diff.untracked], ['n', true]);
+  assert.equal(app.fileDetail('other.ts'), null);
 });

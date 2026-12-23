@@ -33,16 +33,17 @@ function parseUnifiedDiff(text) {
 }
 
 // Returns null outside a git repo or before the first commit.
-async function diffAgainstHead(root, rel) {
+async function diffAgainst(commit, root, rel) {
   if ((await git(root, ['rev-parse', '--verify', '-q', 'HEAD'])) === null) return null;
   if ((await git(root, ['ls-files', '--error-unmatch', '--', rel])) === null) return { untracked: true, hunks: [] };
-  const out = await gitDiff(root, ['--no-color', 'HEAD', '--', rel], LIMITS).catch(() => null);
+  const out = await gitDiff(root, ['--no-color', commit, '--', rel], LIMITS).catch(() => null);
   return out === null ? null : { untracked: false, hunks: parseUnifiedDiff(out) };
 }
 
 // The index proves the path was a regular file when scanned; it may have been
 // swapped for a symlink since, so the real path must still be inside the repo.
-async function readSource(root, rel) {
+// The diff is against the commit base, by default the last one.
+async function readSource(root, rel, base = null) {
   const [realRoot, abs] = await Promise.all([fs.realpath(root), fs.realpath(path.join(root, rel))]);
   if (!abs.startsWith(realRoot + path.sep)) throw new Error('outside the repo');
   const handle = await fs.open(abs, 'r');
@@ -60,7 +61,7 @@ async function readSource(root, rel) {
     text: buf.toString('utf8'),
     binary: false,
     truncated: size > MAX_SIZE,
-    diff: await diffAgainstHead(root, rel),
+    diff: await diffAgainst(base ?? 'HEAD', root, rel),
   };
 }
 

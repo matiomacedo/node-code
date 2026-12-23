@@ -10,6 +10,7 @@ const { execFileSync } = require('node:child_process');
 const { scanRepo, findRoot, acceptsFile } = require('../server/scan');
 const { readSource } = require('../server/source');
 const { App } = require('../server/main');
+const { Merges } = require('../server/merges');
 
 // A repo with one commit, and a program that leaves a mark when it runs.
 function trap() {
@@ -34,6 +35,8 @@ async function readEverything(root) {
   const app = new App(root, root);
   app.index.add('a.js', { size: 1, mtimeMs: 1 });
   assert.equal((await app.gitHeat()).available, true);
+  const merges = new Merges(root);
+  await merges.merged([{ worktree: null, file: 'a.js' }], await merges.commits([])).catch(() => {});
   return readSource(root, 'a.js');
 }
 

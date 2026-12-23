@@ -130,7 +130,7 @@ Every session and every subagent is an agent with its own ring. A file an agent 
 - **Overlaps** lists what two agents did to the same files within 10 minutes, and each is announced once at the bottom right:
   - **Warning**: both edited the same file.
   - **Note**: one edited a file the other read, or they edited two files of which one imports the other directly. A session that only reads what its own subagent wrote is not reported.
-- **Worktrees**: work in a Git worktree of the repository shows on the same file of the main checkout, with the worktree's name beside the agent. Overlaps between worktrees say that they may conflict when merged, as two edits of one file need not touch the same lines.
+- **Worktrees**: work in a Git worktree of the repository shows on the same file of the main checkout, with the worktree's name beside the agent. Overlaps between worktrees say that they may conflict when merged, as two edits of one file need not touch the same lines. Such an overlap goes away within seconds of the merge once the edits of one side are committed and in the checked-out branch, or in the other side's (a merge made outside the agents is noticed within 30 seconds). The file's panel names the worktrees where agents changed it, until that is merged, and shows the changes made there.
 
 #### Reviewing a session
 
@@ -199,7 +199,7 @@ To add a language, write a parser and a resolver and register them in `parsers/r
 - **Large searches pulse only some files.** At most 100 matched files pulse per search. In Copilot, whose search results are plain text, only the first 5000 lines are read, so matches past that point don't pulse; the search still appears in the feed.
 - **MultiEdit is not in the current hook docs.** It stays in the matcher in case older versions send it.
 - **A session in another repo is routed by path.** A tool call goes to the repo containing its file, or else its working directory. A call in a worktree goes to the main checkout's map, or to the worktree's own if you started one there. A map started in a worktree also shows the work in the main checkout and in the other worktrees.
-- **A worktree's own files are not shown.** The map holds the main checkout's files, so one that is new in a worktree appears in the feed, in overlaps and in the summary, as created, but has no node. Files that Bash commands change in a worktree are not found.
+- **A worktree's own files are not shown.** The map holds the main checkout's files, so one that is new in a worktree appears in the feed, in overlaps and in the summary, as created, but has no node. Clicking it opens the panel, which shows it as it is in the worktree. Files that Bash commands change in a worktree are not found.
 - **Credit for what a command changed is careful.** Files changed by a Bash command are found by a scan afterwards. While commands of two agents are running or have just ended, neither gets the credit, and one that only reads, such as `ls`, never does. What `git merge`, `pull`, `checkout`, `stash`, `rebase` and the like bring in counts as no edit in overlaps.
 - **Overlaps are about files, not lines.** Two agents that edit different parts of one file are reported too. Deleting or renaming a file is not compared with what others did to its old path.
 - **Some source folders are skipped by name:** `build`, `dist`, `out`, `target`, `coverage`, `venv` and similar, even when they are tracked. Symlinks are not shown.

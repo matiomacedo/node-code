@@ -137,8 +137,8 @@ const setText = (e, text) => { if (e.textContent !== text) e.textContent = text;
 // The rows are kept and updated in place, so focus and hover survive the
 // updates that every call brings.
 export class AgentList {
-  constructor({ section, list, title, more, overlaps, overlapTitle, overlapList }, { onToggle, onJump, exists }) {
-    Object.assign(this, { section, list, title, more, overlaps, overlapTitle, overlapList, onToggle, onJump, exists });
+  constructor({ section, list, title, more, overlaps, overlapTitle, overlapList }, { onToggle, onJump }) {
+    Object.assign(this, { section, list, title, more, overlaps, overlapTitle, overlapList, onToggle, onJump });
     this.rows = new Map();
     this.showIdle = false;
     this.shownOverlaps = '';
@@ -216,20 +216,17 @@ export class AgentList {
   renderOverlaps(overlaps, nameOf) {
     this.overlaps.hidden = !overlaps.length;
     setText(this.overlapTitle, `Overlaps (${overlaps.length})`);
-    const texts = overlaps.map((o) => ({ o, ...overlapText(o, nameOf), known: this.exists(o.files[0]) }));
+    const texts = overlaps.map((o) => ({ o, ...overlapText(o, nameOf) }));
     const content = JSON.stringify(texts);
     if (content === this.shownOverlaps) return;
     this.shownOverlaps = content;
     // Warnings first, then the newest.
     texts.reverse().sort((a, b) => (b.o.severity === 'warning') - (a.o.severity === 'warning'));
-    this.overlapList.replaceChildren(...texts.map(({ o, title, what, known }) => {
+    this.overlapList.replaceChildren(...texts.map(({ o, title, what }) => {
       const li = el('li', o.severity);
-      // A file that is gone, or only in a worktree, has no node to go to.
-      const file = el(known ? 'button' : 'span', 'file', title);
-      if (known) {
-        file.type = 'button';
-        file.addEventListener('click', () => this.onJump(o.files[0]));
-      }
+      const file = el('button', 'file', title);
+      file.type = 'button';
+      file.addEventListener('click', () => this.onJump(o.files[0]));
       li.append(el('strong', '', o.severity === 'warning' ? 'Warning' : 'Note'), file, el('p', '', what));
       return li;
     }));

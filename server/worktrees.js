@@ -50,6 +50,16 @@ function listWorktrees(root) {
   return out.map((w) => ({ ...w, dir: canon(w.dir) })).filter((w) => !same(w.dir, root));
 }
 
+// The branch that a checkout from listWorktrees has out, or its commit when it has
+// none; null for one that is gone.
+function headOf(root, name) {
+  try {
+    const common = commonDir(root);
+    const text = fs.readFileSync(name === MAIN ? path.join(common, 'HEAD') : path.join(common, 'worktrees', name, 'HEAD'), 'utf8').trim();
+    return /^ref: refs\/heads\/\S+$/.test(text) ? text.slice('ref: '.length) : /^[0-9a-f]{40,64}$/.test(text) ? text : null;
+  } catch { return null; }
+}
+
 const isInside = (dir, p) => p === dir || p.startsWith(dir + path.sep);
 
 // The worktree a path is in: the innermost, as one may be kept inside another.
@@ -58,4 +68,4 @@ function worktreeOf(worktrees, p) {
     .reduce((a, b) => (a && a.dir.length >= b.dir.length ? a : b), null);
 }
 
-module.exports = { listWorktrees, worktreeOf, isInside };
+module.exports = { listWorktrees, headOf, worktreeOf, isInside };

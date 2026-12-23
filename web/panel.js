@@ -45,7 +45,7 @@ function counts(h) {
 }
 
 export class Panel {
-  constructor(root, body, close, { onJump, onClose, onFindPath, onBlastHighlight, onClearPath }) {
+  constructor(root, body, close, { onJump, onClose, onFindPath, onBlastHighlight, onClearPath, onWorktree, nameOf }) {
     this.views = new Map(); // path -> 'file' | 'changes', the tab the user picked.
     this.root = root;
     this.body = body;
@@ -54,6 +54,8 @@ export class Panel {
     this.onFindPath = onFindPath;
     this.onBlastHighlight = onBlastHighlight;
     this.onClearPath = onClearPath;
+    this.onWorktree = onWorktree; // Shows the file as it is in a worktree, or here with null.
+    this.nameOf = nameOf;
     // Set by the app for the selected file and drawn by render():
     // blast: null | {loading} | {data, on, expanded}; path: null | {to, steps}.
     this.extras = { blast: null, path: null };
@@ -111,16 +113,33 @@ export class Panel {
     return pre;
   }
 
+  // The worktrees where agents changed the file; src is /api/source.
+  worktreeNote(src) {
+    const names = (w) => `${w.name} (${w.agents.map(this.nameOf).join(', ')})`;
+    const list = src.worktrees.flatMap((w, i) => [i ? ', ' : ' ', w.readable
+      ? el('button', { type: 'button', className: 'link', textContent: names(w), title: 'Show the changes made there', onclick: () => this.onWorktree(w.name) })
+      : names(w)]);
+    return el('p', { className: 'note' }, src.worktrees.length === 1 ? 'Agents changed it in another worktree:' : 'Agents changed it in other worktrees:', ...list);
+  }
+
+  // A file as it is in a worktree. src is undefined while loading.
+  worktreeContents(path, name, src) {
+    const back = el('button', { type: 'button', className: 'link', textContent: 'Back to this checkout', onclick: () => this.onWorktree(null) });
+    return el('div', {}, el('p', { className: 'note' }, `In the worktree ${name}, compared with where it left the checked-out branch. `, back), this.contents(path, src));
+  }
+
   contents(path, src) {
     if (src === undefined) return el('p', { className: 'note', textContent: 'Loading.' });
     if (!src) return el('p', { className: 'note', textContent: 'Could not read this file.' });
+    if (src.worktrees?.length) return el('div', {}, this.worktreeNote(src), this.contents(path, { ...src, worktrees: null, elsewhere: true }));
+    if (src.missing) return el('p', { className: 'note', textContent: src.elsewhere ? 'This checkout does not have it.' : 'It is neither in this checkout nor in a worktree any more.' });
     if (src.binary) return el('p', { className: 'note', textContent: 'Binary file, not shown.' });
     const diff = src.diff;
     const hunks = diff?.hunks || [];
     const notes = [];
     if (!diff) notes.push('No git history here, so changes cannot be shown.');
     else if (diff.untracked) notes.push('New file, not tracked by git yet. Every line counts as added.');
-    else if (!hunks.length) notes.push('No changes since the last commit.');
+    else if (!hunks.length) notes.push(src.elsewhere ? 'No changes in this checkout since the last commit.' : 'No changes since the last commit.');
     if (src.truncated) notes.push('Showing the first 512 KB.');
 
     const changed = changedLines(hunks);
@@ -143,10 +162,17 @@ export class Panel {
     return box;
   }
 
-  render(d, src) {
+  // worktree: which one src is from, or null for this checkout.
+  render(d, src, worktree = null) {
+    const contents = worktree ? this.worktreeContents(d.path, worktree, src) : this.contents(d.path, src);
     const slash = d.path.lastIndexOf('/');
     const head = [el('h2', { textContent: d.path.slice(slash + 1) })];
     if (slash >= 0) head.push(el('p', { className: 'dir', textContent: d.path.slice(0, slash) }));
+
+    if (d.missing) {
+      this.body.replaceChildren(...head, el('p', { className: 'note', textContent: 'Not on the map, which shows the files of this checkout.' }), this.section('Contents', null, contents));
+      return;
+    }
 
     const meta = el('dl');
     const pair = (k, v) => meta.append(el('dt', { textContent: k }), el('dd', { textContent: v }));
@@ -192,7 +218,7 @@ export class Panel {
     if (d.tests.length) {
       parts.push(this.section('Related tests', d.tests.length, el('ul', {}, ...d.tests.map((t) => el('li', {}, this.jump(t))))));
     }
-    parts.push(this.section('Contents', null, this.contents(d.path, src)));
+    parts.push(this.section('Contents', null, contents));
     const scroll = this.root.scrollTop;
     this.body.replaceChildren(...parts);
     this.root.scrollTop = scroll;

@@ -13,6 +13,7 @@ const { Agents } = require('./agents');
 const { Commands } = require('./commands');
 const { Overlaps } = require('./overlap');
 const { listWorktrees } = require('./worktrees');
+const { Merges } = require('./merges');
 const { scanRepo, diffScans, acceptsFile, statFile } = require('./scan');
 const { createHandler } = require('./routes');
 const { relatedTests } = require('./related');
@@ -31,6 +32,8 @@ const IDLE_CHECK_MS = 60000;
 const IDLE_EXIT_MS = 30 * 60 * 1000;
 const HISTORY_PAGE = 2000;
 const STUCK_MS = 30000; // How long a page may leave what it was sent unread.
+const MERGE_DEBOUNCE_MS = 500;
+const MERGE_EVERY_MS = 5000; // At most one look at what is merged per this long.
 const BULK_CHANGE = 200; // Above this (a branch switch, say) send a fresh snapshot, not deltas.
 const FILE_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 const GIT_HEAT_TIMEOUT_MS = 15000;
@@ -55,6 +58,10 @@ class App {
       importedBy: (rel) => this.importedBy.get(rel) || new Set(),
       isAncestor: (a, b) => this.agents.isAncestor(a, b),
     });
+    this.merges = new Merges(root);
+    this.changedIn = new Map(); // path -> worktree -> {agents, at}, of agents' edits there
+    this.mergedAt = ''; // What the last look at Git was about, to skip one that can't differ.
+    this.lastMergeCheck = 0;
     this.indexing = true;
     this.pendingSync = { added: [], removed: [], changed: [] };
     this.scanning = false;
@@ -137,6 +144,8 @@ class App {
     this.agents.worked(ev.agent, { path: ev.kind === 'search' ? null : ev.touches[0]?.path ?? ev.targets[0]?.path, worktree: ev.worktree }, now);
     this.publish(out, hookAt);
     this.touchFiles(ev.agent, ev.touches, now);
+    if (finished && ev.worktree) this.merges.see(ev.worktree);
+    if (finished && msg.tool === 'Bash' && msg.commandKind !== 'read') this.scheduleMergeCheck();
     // What a command changed in a worktree isn't in this checkout to be found.
     if (msg.tool !== 'Bash' || ev.worktree) return;
     const command = { id: msg.id, agent: ev.agent, kind: msg.commandKind };
@@ -148,11 +157,51 @@ class App {
   }
 
   touchFiles(agent, touches, now) {
-    for (const t of touches) this.reportOverlaps(this.overlaps.touch({ agent, ...t }, now));
+    for (const t of touches) {
+      if (t.worktree && t.action === 'edit') this.noteChange(agent, t, now);
+      this.reportOverlaps(this.overlaps.touch({ agent, ...t }, now));
+    }
+  }
+
+  noteChange(agent, { path: rel, worktree }, now) {
+    if (!this.changedIn.has(rel)) this.changedIn.set(rel, new Map());
+    const places = this.changedIn.get(rel);
+    if (!places.has(worktree)) places.set(worktree, { agents: new Set() });
+    places.get(worktree).agents.add(agent);
+    places.get(worktree).at = now;
+  }
+
+  // The worktrees where agents changed a file, merged since or not.
+  worktreesOf(rel) {
+    return [...(this.changedIn.get(rel) || [])].map(([name, { agents, at }]) => ({ name, agents: [...agents], at }));
   }
 
   reportOverlaps(overlaps) {
     for (const o of overlaps) this.broadcast('overlap', o);
+    if (overlaps.some((o) => o.separate)) this.scheduleMergeCheck();
+  }
+
+  scheduleMergeCheck() {
+    if (this.mergeTimer || !this.overlaps.unmerged().length) return;
+    const wait = Math.max(MERGE_DEBOUNCE_MS, this.lastMergeCheck + MERGE_EVERY_MS - Date.now());
+    this.mergeTimer = setTimeout(() => this.checkMerged().finally(() => { this.mergeTimer = null; }), wait);
+    this.mergeTimer.unref();
+  }
+
+  // Ends the overlaps between worktrees that merging has settled.
+  async checkMerged() {
+    const at = Date.now();
+    this.lastMergeCheck = at;
+    const sides = this.overlaps.unmerged();
+    if (!sides.length) return;
+    try {
+      const commits = await this.merges.commits(sides.map((s) => s.worktree).filter(Boolean));
+      const about = JSON.stringify([[...commits], sides]);
+      if (about === this.mergedAt) return;
+      const merged = await this.merges.merged(sides, commits);
+      this.mergedAt = about;
+      for (const o of this.overlaps.merged(sides.map((s, i) => ({ ...s, merged: merged[i] })), at)) this.broadcast('overlap', o);
+    } catch { /* Git can't tell now; the overlaps stay. */ }
   }
 
   publish({ entry, pulses, touched, event, alerts = [] }, hookAt) {
@@ -274,7 +323,8 @@ class App {
   // id is looked up in the index and never used to build a filesystem path.
   fileDetail(id) {
     const meta = this.index.files.get(id);
-    if (!meta) return null;
+    const worktrees = this.worktreesOf(id);
+    if (!meta) return worktrees.length ? { path: id, missing: true, worktrees } : null;
     const dep = this.deps.get(id);
     return {
       path: id,
@@ -287,14 +337,38 @@ class App {
       symbols: dep?.symbols || [],
       tests: relatedTests(id, this.index.files.keys()),
       stats: this.state.stats(id) || null,
+      worktrees,
       indexing: this.indexing,
     };
   }
 
   // Same rule as fileDetail: id must be a known file; the path comes from the index.
-  async fileSource(id) {
-    if (!this.index.files.has(id)) return null;
-    try { return await readSource(this.root, id); } catch { return null; }
+  // With a worktree, which must be one where an agent changed the file, it's the
+  // file there with its changes since that branch left this one.
+  async fileSource(id, worktree = null) {
+    const changed = this.worktreesOf(id);
+    const inTree = changed.some((w) => w.name === worktree);
+    if (worktree ? !inTree : !this.index.files.has(id) && !changed.length) return null;
+    try {
+      if (worktree) return await readSource(this.worktreeDir(worktree), id, await this.merges.baseOf(worktree));
+      const worktrees = await this.unmergedIn(id, changed);
+      return this.index.files.has(id) ? { ...await readSource(this.root, id), worktrees } : { missing: true, worktrees };
+    } catch { return null; }
+  }
+
+  worktreeDir(name) {
+    return this.index.worktrees.find((w) => w.name === name)?.dir;
+  }
+
+  // Leaves out the worktrees whose edits of the file are in this checkout's branch.
+  async unmergedIn(file, worktrees) {
+    if (!worktrees.length) return [];
+    let merged = [];
+    try {
+      merged = await this.merges.merged(worktrees.map((w) => ({ worktree: w.name, file })), await this.merges.commits(worktrees.map((w) => w.name)));
+    } catch { /* Git can't tell: name them all. */ }
+    return worktrees.filter((w, i) => !merged[i])
+      .map((w) => ({ ...w, readable: fs.existsSync(path.join(this.worktreeDir(w.name) ?? path.sep, file)) }));
   }
 
   history(from) {
@@ -350,6 +424,7 @@ class App {
     res.on('drain', () => { res.unreadSince = null; });
     req.on('close', () => { this.clients.delete(res); this.lastActivity = Date.now(); });
     if (this.ready) this.sendTo(res, 'snapshot', this.snapshot()); // Otherwise init sends it.
+    this.scheduleMergeCheck();
   }
 
   sendTo(res, event, data) {
@@ -387,7 +462,7 @@ class App {
       for (const entry of this.state.sweep(Date.now())) this.broadcast('activity', { entry, pulses: [], stats: {} });
     });
     // Catches background Bash work and changes made outside Claude.
-    every(POLL_MS, () => { if (this.clients.size) this.rescan(); });
+    every(POLL_MS, () => { if (this.clients.size) { this.rescan(); this.scheduleMergeCheck(); } });
     every(IDLE_CHECK_MS, () => {
       // A newer server took over this repo, so no hooks will reach this one.
       if (registry.read(this.dataDir, this.root)?.pid !== process.pid) this.shutdown();

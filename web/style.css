@@ -272,7 +272,9 @@ button.entry:hover { background: var(--faint); color: var(--text); }
 #panel .stat { font-variant-numeric: tabular-nums; font-size: 11.5px; }
 #panel .stat.add { color: var(--created); margin-left: auto; }
 #panel .stat.del { color: var(--failed); }
-#panel .contents .note { margin-bottom: 6px; }
+#panel .contents .note, #panel .note:has(.link) { margin-bottom: 6px; }
+#panel .link { color: var(--reading); font-size: inherit; }
+#panel .link:hover { text-decoration: underline; }
 #panel .actions { display: flex; gap: 12px; margin-top: 8px; }
 #panel .actions button { color: var(--reading); }
 #panel h3 .aside { margin-left: auto; font-weight: 400; }

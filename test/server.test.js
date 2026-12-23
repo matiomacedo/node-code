@@ -363,7 +363,8 @@ test('a call in a worktree reaches the main checkout and changes nothing in its 
   assert.deepEqual(a.data.pulses, [{ path: 'src/a.ts', status: 'editing' }]);
   await post({ tool_name: 'Write', tool_input: { file_path: path.join(tree, 'src/new.ts') }, tool_response: { type: 'create' } });
   await stream.next(isActivity((d) => d.entry.label === 'src/new.ts'));
-  assert.equal((await req(ctx.entry, `/api/file?id=src/new.ts&t=${ctx.entry.viewerToken}`)).status, 404);
+  assert.equal((await req(ctx.entry, `/api/blast?id=src/new.ts&t=${ctx.entry.viewerToken}`)).status, 404, 'it has no node');
+  assert.equal(JSON.parse((await req(ctx.entry, `/api/file?id=src/new.ts&t=${ctx.entry.viewerToken}`)).body).missing, true, 'but can be opened');
   await hook(ctx, base(ctx, { hook_event_name: 'PostToolUse', session_id: 's2', tool_name: 'Edit', tool_input: { file_path: path.join(ctx.root, 'src/a.ts') } }));
   const o = await stream.next((m) => m.event === 'overlap');
   assert.deepEqual([o.data.severity, o.data.separate, o.data.files], ['warning', true, ['src/a.ts']]);

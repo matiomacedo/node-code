@@ -120,7 +120,6 @@ const agentList = new AgentList({
     onFiltersChanged();
   },
   onJump: (path) => jumpTo(path),
-  exists: (path) => tree.files.has(path),
 });
 if (innerWidth <= 720) $('agents-title').click(); // Too narrow to have it open over the graph.
 
@@ -158,7 +157,7 @@ function refreshAgents() {
   agentList.render({
     agents: [...agents.values()].filter((a) => !family || family.has(a.key)),
     last, now: t, selected: filters.agents, nameOf,
-    overlaps: overlaps.filter((o) => o.ts <= t && (!only || o.agents.some((k) => only.has(k)))),
+    overlaps: overlaps.filter((o) => o.ts <= t && !(o.endedAt <= t) && (!only || o.agents.some((k) => only.has(k)))),
   });
 }
 let atWork = new Map(); // node id -> the agents whose rings it has
@@ -174,7 +173,15 @@ const panel = new Panel($('panel'), $('panel-body'), $('panel-close'), {
     refreshOverlays();
   },
   onClearPath: () => clearPath(),
+  onWorktree: (name) => {
+    worktree = name;
+    if (!detail) return;
+    loadSource(detail.path, stampOf(detail));
+    rerenderPanel();
+  },
+  nameOf,
 });
+let worktree = null; // Where the panel's contents are from; null for this checkout.
 let detail = null;
 let summaryOpen = false;
 
@@ -189,7 +196,7 @@ async function getJSON(p) {
 
 function rerenderPanel() {
   if (!detail || detail.path !== selected) return;
-  panel.render(detail, source && source.id === selected ? source.data : undefined);
+  panel.render(detail, source && source.id === selected ? source.data : undefined, worktree);
 }
 
 // Dependents change only when the index does, so they are fetched once per
@@ -243,34 +250,35 @@ async function loadDetail(id) {
   if (!res.ok) { panel.showGone(id); detail = null; refreshDeps(); return; }
   detail = await res.json();
   if (selected !== id) return;
-  if (!detail.indexing) loadBlast(id);
+  if (!detail.indexing && !detail.missing) loadBlast(id);
   // Contents and diff cost a disk read and git runs, so they are fetched only
   // when the file is opened or its size or mtime moved, whoever changed it.
-  const stamp = `${detail.mtimeMs}:${detail.size}`;
+  const stamp = stampOf(detail);
   const fresh = source && source.id === id && source.stamp === stamp;
-  panel.render(detail, fresh ? source.data : undefined);
+  panel.render(detail, fresh ? source.data : undefined, worktree);
   refreshDeps();
   if (!fresh) loadSource(id, stamp);
 }
 
 let source = null; // {id, stamp, data}; data is undefined while loading.
+const stampOf = (d) => `${d.mtimeMs}:${d.size}:${JSON.stringify(d.worktrees)}`;
 
 async function loadSource(id, stamp) {
   const mine = { id, stamp, data: undefined };
   source = mine;
   try {
-    const res = await fetch(api(`/api/source?id=${encodeURIComponent(id)}`));
+    const res = await fetch(api(`/api/source?id=${encodeURIComponent(id)}${worktree ? `&worktree=${encodeURIComponent(worktree)}` : ''}`));
     mine.data = res.ok ? await res.json() : null;
   } catch {
     mine.data = null;
   }
   if (source !== mine || selected !== id || !detail || detail.path !== id) return;
-  panel.render(detail, mine.data);
+  panel.render(detail, mine.data, worktree);
 }
 
 function refreshDeps() {
   if (!selected) return;
-  const targets = detail && detail.path === selected ? detail : null;
+  const targets = detail && detail.path === selected && !detail.missing ? detail : null;
   const out = targets ? targets.imports.flatMap((i) => i.targets).map((t) => tree.nearestVisible(t)) : [];
   const incoming = targets ? targets.importedBy.map((t) => tree.nearestVisible(t)) : [];
   renderer.setSelection(selected, { out, in: incoming });
@@ -282,6 +290,7 @@ function select(id) {
     if (search.isOpen && search.mode === 'path') search.close();
   }
   selected = id;
+  worktree = null;
   detail = null;
   summaryOpen = false;
   refreshOverlays();
@@ -296,7 +305,8 @@ function select(id) {
 }
 
 function jumpTo(path) {
-  if (!tree.files.has(path) && !tree.folders.has(path)) return;
+  // One without a node may be in a worktree, or gone; the panel says which.
+  if (!tree.files.has(path) && !tree.folders.has(path)) { select(path); return; }
   const before = tree.nearestVisible(path);
   tree.reveal(path);
   if (before !== path) rebuildGraph();
@@ -622,7 +632,10 @@ stream.addEventListener('snapshot', (e) => {
 
 stream.addEventListener('tree', (e) => {
   const { added, removed } = JSON.parse(e.data);
-  for (const [p, size] of added) tree.addFile(p, size);
+  for (const [p, size] of added) {
+    tree.addFile(p, size);
+    if (selected === p) loadDetail(p);
+  }
   for (const p of removed) {
     tree.removeFile(p);
     if (selected === p) loadDetail(p);
@@ -680,10 +693,12 @@ const MAX_TOASTS = 4;
 const NOTE_MS = 12000; // A note leaves by itself; it stays in the list.
 
 // path, if any, is where a click on the text goes.
-function addToast(kind, heading, message, path) {
+// id, if any, is that of the overlap it tells of.
+function addToast(kind, heading, message, path, id = '') {
   const box = $('toasts');
   const toast = document.createElement('div');
   toast.className = `toast ${kind}`;
+  toast.dataset.overlap = id;
   toast.setAttribute('role', 'status');
   const title = document.createElement('strong');
   title.textContent = heading;
@@ -722,10 +737,12 @@ const OVERLAP_TITLES = {
 stream.addEventListener('overlap', (e) => {
   const o = JSON.parse(e.data);
   overlaps = [...overlaps.filter((x) => x.id !== o.id), o].slice(-MAX_OVERLAPS);
+  refreshAgents();
+  for (const toast of [...$('toasts').children]) if (toast.dataset.overlap === o.id) toast.remove();
+  if (o.endedAt) return;
   const { title, what } = overlapText(o, nameOf);
   addToast(o.severity, OVERLAP_TITLES[o.kind === 'depends' ? 'depends' : o.severity], `${title}: ${what}`,
-    tree.files.has(o.files[0]) ? o.files[0] : null);
-  refreshAgents();
+    o.files[0], o.id);
 });
 
 // Controls --------------------------------------------------------------

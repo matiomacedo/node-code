@@ -111,3 +111,50 @@ test('thirty agents on a thousand files stay fast', () => {
   for (let i = 0; i < 3000; i++) edit(`a${i % 30}`, `f${i % 1000}`, i);
   assert.ok(performance.now() - started < 5000);
 });
+
+// Overlaps between worktrees that are over once merged.
+const over = (o, isMerged) => {
+  const open = o.unmerged();
+  return o.merged(open.map((x) => ({ ...x, merged: isMerged(x) })), 100);
+};
+
+test('an overlap between worktrees is over once the edits of one side are merged', () => {
+  const { edit, o } = make();
+  edit('a', 'f', 1, 'one');
+  edit('b', 'f', 2, 'two');
+  assert.deepEqual(o.unmerged().map(({ worktree, file, others }) => [worktree, file, others]), [['two', 'f', ['one']], ['one', 'f', ['two']]]);
+  assert.deepEqual(over(o, () => false), []);
+  assert.deepEqual(over(o, (x) => x.worktree === 'one').map((x) => [x.files[0], x.endedAt]), [['f', 100]]);
+  assert.deepEqual([o.unmerged(), o.list().map((x) => x.endedAt)], [[], [100]], 'kept for the replay');
+});
+
+test('after that only a new edit of the merged side is an overlap again', () => {
+  const { edit, o } = make();
+  edit('a', 'f', 1, 'one');
+  edit('b', 'f', 2, 'two');
+  over(o, (x) => x.worktree === 'one');
+  assert.deepEqual(edit('b', 'f', 200, 'two'), [], 'the edits of the other are merged');
+  const again = edit('a', 'f', 300, 'one');
+  assert.deepEqual(brief(again), [['same_file', 'warning', 'a,b', 'f']]);
+  assert.equal(again[0].endedAt, undefined);
+});
+
+test('what was only read needs the edit to be merged; one checkout has nothing to merge', () => {
+  const { edit, read, o } = make({ imports: { app: ['lib'] } });
+  edit('a', 'f', 1, 'one');
+  read('b', 'f', 1, 'two');
+  edit('a', 'g', 1, 'one');
+  edit('c', 'g', 1, 'one');
+  assert.deepEqual(o.unmerged().map((x) => [x.worktree, x.file]), [['one', 'f']]);
+  edit('a', 'lib', 1, 'one');
+  edit('b', 'app', 1, null);
+  assert.deepEqual(o.unmerged().slice(1).map((x) => [x.worktree, x.file, x.others]), [['one', 'lib', [null]], [null, 'app', ['one']]]);
+});
+
+test('an agent that goes on in another worktree is judged there', () => {
+  const { edit, o } = make();
+  edit('a', 'f', 1, 'one');
+  edit('b', 'f', 2, null);
+  edit('a', 'f', 3, 'three');
+  assert.deepEqual(o.unmerged().map((x) => x.worktree), [null, 'three']);
+});

@@ -6,6 +6,8 @@
 // - depends: an agent edited a file, and another one a file that imports it
 //   directly (a note).
 // A parent that only reads what its own subagent wrote is just doing its job.
+// Between worktrees an overlap is over once the edits of one side are merged; the
+// caller finds that out for what unmerged() lists. It stays listed, with endedAt.
 
 const WINDOW_MS = 10 * 60 * 1000;
 const MAX_OVERLAPS = 300;
@@ -21,6 +23,7 @@ class Overlaps {
     this.files = new Map(); // path -> agent -> {edit, read}, each {ts, worktree}
     this.found = new Map(); // id -> overlap
     this.shown = new Map(); // id -> severity it was reported with, so each is reported once
+    this.settled = new Map(); // id -> {agent, at}: this agent's edits until then are merged
   }
 
   // Records that an agent read or edited a file; returns the overlaps to report.
@@ -82,18 +85,55 @@ class Overlaps {
   report(kind, severity, [a, b], files, now) {
     // Agents and files are joined with a character neither can hold.
     const id = [kind, ...[a.agent, b.agent].sort(), ...(kind === 'depends' ? [...files].sort() : files)].join('\0');
+    const done = this.settled.get(id);
+    if (done && [a, b].some((x) => x.agent === done.agent && x.ts <= done.at)) return null;
     const before = this.shown.get(id);
+    if (before === severity) this.moved(this.found.get(id), a, b);
     if (before === severity || before === 'warning') return null;
     this.shown.set(id, severity);
     if (this.shown.size > MAX_SHOWN) this.shown.delete(this.shown.keys().next().value);
-    const overlap = { id, kind, severity, agents: [a.agent, b.agent], files, separate: a.worktree !== b.worktree, ts: now };
+    const overlap = { id, kind, severity, agents: [a.agent, b.agent], files, worktrees: [a.worktree, b.worktree], separate: a.worktree !== b.worktree, ts: now };
     this.found.delete(id); // A note that became a warning moves to the end.
     this.found.set(id, overlap);
     if (this.found.size > MAX_OVERLAPS) this.found.delete(this.oldest());
     return overlap;
   }
 
+  // The agents of a known overlap may have gone on in other worktrees.
+  moved(overlap, a, b) {
+    if (!overlap) return;
+    overlap.worktrees = overlap.agents.map((agent) => (agent === a.agent ? a : b).worktree);
+    overlap.separate = a.worktree !== b.worktree;
+  }
+
+  // The edits of each side of the overlaps between worktrees, any of which ends
+  // the overlap when it is merged: {id, agent, worktree, file, others}.
+  unmerged() {
+    return this.list().filter((o) => o.separate && !o.endedAt).flatMap((o) => {
+      const editors = o.kind === 'same_file' && o.severity === 'note' ? [0] : [0, 1];
+      return editors.map((i) => ({ id: o.id, agent: o.agents[i], worktree: o.worktrees[i], file: o.files[i] ?? o.files[0], others: [o.worktrees[1 - i]] }));
+    });
+  }
+
+  // Takes what unmerged() gave at the time at, with merged added to each; returns
+  // the overlaps that are over.
+  merged(sides, at) {
+    const out = [];
+    for (const { id, agent, merged } of sides) {
+      const overlap = this.found.get(id);
+      if (!merged || !overlap || overlap.endedAt) continue;
+      overlap.endedAt = at;
+      this.shown.delete(id);
+      this.settled.delete(id);
+      this.settled.set(id, { agent, at });
+      if (this.settled.size > MAX_SHOWN) this.settled.delete(this.settled.keys().next().value);
+      out.push(overlap);
+    }
+    return out;
+  }
+
   oldest() {
+    for (const o of this.found.values()) if (o.endedAt) return o.id;
     for (const o of this.found.values()) if (o.severity === 'note') return o.id;
     return this.found.keys().next().value;
   }

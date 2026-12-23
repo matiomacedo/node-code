@@ -50,4 +50,8 @@ async function gitDiff(root, args, more) {
   return git(root, [...await filtersOff(root, more), 'diff', ...NO_DIFF_PROGRAMS, ...args], more);
 }
 
-module.exports = { git, gitSync, gitDiff };
+async function gitStatus(root, args, more) {
+  return git(root, [...await filtersOff(root, more), 'status', '--ignore-submodules=all', ...args], more);
+}
+
+module.exports = { git, gitSync, gitDiff, gitStatus };
