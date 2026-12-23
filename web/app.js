@@ -326,7 +326,7 @@ const notice = (text) => {
 stream.addEventListener('open', () => notice(''));
 stream.addEventListener('error', () => {
   notice(stream.readyState === EventSource.CLOSED
-    ? 'The server has stopped. Run /node-code:codebase-map to start it again.'
+    ? 'The server has stopped. Run node-code start to start it again, or /node-code:codebase-map in Claude Code.'
     : 'Lost connection to the server. Retrying.');
 });
 
