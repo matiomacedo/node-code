@@ -126,6 +126,7 @@ export class SearchBox {
 
   open(mode = 'jump', title = 'Go to file') {
     this.mode = mode;
+    this.opener = document.activeElement;
     this.title.textContent = title;
     this.root.hidden = false;
     this.input.value = '';
@@ -133,9 +134,15 @@ export class SearchBox {
     this.input.focus();
   }
 
+  // The focus goes back to where it was.
+  hide() {
+    this.root.hidden = true;
+    this.opener?.focus?.({ preventScroll: true });
+  }
+
   close() {
     if (!this.isOpen) return;
-    this.root.hidden = true;
+    this.hide();
     this.onClose(this.mode);
   }
 
@@ -197,7 +204,7 @@ export class SearchBox {
     const hit = this.hits[i];
     if (!hit) return;
     const { mode } = this;
-    this.root.hidden = true;
+    this.hide();
     this.onPick(hit.path, mode);
   }
 
@@ -206,6 +213,7 @@ export class SearchBox {
     e.stopPropagation();
     if (e.key === 'ArrowDown') { e.preventDefault(); this.setActive(this.active + 1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); this.setActive(this.active - 1); }
+    else if (e.key === 'Tab') e.preventDefault(); // The page behind is out of reach while this is open.
     else if (e.key === 'Enter') { e.preventDefault(); this.pick(this.active); }
     else if (e.key === 'Escape') { e.preventDefault(); this.close(); }
   }

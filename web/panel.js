@@ -49,6 +49,8 @@ export class Panel {
     this.views = new Map(); // path -> 'file' | 'changes', the tab the user picked.
     this.root = root;
     this.body = body;
+    this.closeButton = close;
+    this.opener = null; // What had the focus before the panel, which gets it back.
     this.onJump = onJump;
     this.onClose = onClose;
     this.onFindPath = onFindPath;
@@ -66,13 +68,33 @@ export class Panel {
   }
 
   open() {
-    this.root.hidden = false;
+    this.root.hidden = false; // Before the focus, which can't go to something hidden.
+    if (!this.root.contains(document.activeElement)) {
+      this.opener = document.activeElement;
+      this.closeButton.focus({ preventScroll: true });
+    }
     // A frame between unhide and transform, so the slide actually animates.
     requestAnimationFrame(() => this.root.classList.add('open'));
   }
 
   close() {
     this.root.classList.remove('open');
+    if (this.root.contains(document.activeElement)) {
+      document.activeElement.blur();
+      if (this.opener?.isConnected) this.opener.focus({ preventScroll: true });
+    }
+  }
+
+  // Every update draws the panel anew: the focus goes to the same button again, or
+  // to Close when that is gone.
+  show(...parts) {
+    const buttons = () => [...this.body.querySelectorAll('button')];
+    const at = buttons().indexOf(document.activeElement);
+    const label = document.activeElement.textContent;
+    this.body.replaceChildren(...parts);
+    if (at < 0) return;
+    const same = buttons().filter((b) => b.textContent === label);
+    (buttons()[at]?.textContent === label ? buttons()[at] : same[0] ?? this.closeButton).focus({ preventScroll: true });
   }
 
   jump(path) {
@@ -150,7 +172,12 @@ export class Panel {
     if (hunks.length) {
       const tab = (name, label) => el('button', {
         type: 'button', textContent: label, className: view === name ? 'tab on' : 'tab',
-        onclick: () => { this.views.set(path, name); box.replaceWith(this.contents(path, src)); },
+        onclick: () => {
+          this.views.set(path, name);
+          const next = this.contents(path, src);
+          box.replaceWith(next);
+          next.querySelector('.tab.on').focus({ preventScroll: true });
+        },
       });
       const added = hunks.reduce((k, h) => k + h.lines.filter((l) => l.op === '+').length, 0);
       const removed = hunks.reduce((k, h) => k + h.lines.filter((l) => l.op === '-').length, 0);
@@ -170,7 +197,7 @@ export class Panel {
     if (slash >= 0) head.push(el('p', { className: 'dir', textContent: d.path.slice(0, slash) }));
 
     if (d.missing) {
-      this.body.replaceChildren(...head, el('p', { className: 'note', textContent: 'Not on the map, which shows the files of this checkout.' }), this.section('Contents', null, contents));
+      this.show(...head, el('p', { className: 'note', textContent: 'Not on the map, which shows the files of this checkout.' }), this.section('Contents', null, contents));
       return;
     }
 
@@ -220,7 +247,7 @@ export class Panel {
     }
     parts.push(this.section('Contents', null, contents));
     const scroll = this.root.scrollTop;
-    this.body.replaceChildren(...parts);
+    this.show(...parts);
     this.root.scrollTop = scroll;
   }
 
@@ -285,7 +312,7 @@ export class Panel {
   renderSummary(s, who, failed = false) {
     const head = el('h2', { textContent: 'Session summary' });
     if (!s) {
-      this.body.replaceChildren(head, el('p', { className: 'note', textContent: failed ? 'Could not load the summary.' : 'Loading.' }));
+      this.show(head, el('p', { className: 'note', textContent: failed ? 'Could not load the summary.' : 'Loading.' }));
       return;
     }
     const parts = [head, el('p', { className: 'dir', textContent: who })];
@@ -318,10 +345,10 @@ export class Panel {
       el('span', { className: 'failed-label', textContent: f.label }),
       ...(f.error ? [el('p', { className: 'note', textContent: f.error })] : []),
     ], 'No calls failed.', 'var(--failed)');
-    this.body.replaceChildren(...parts);
+    this.show(...parts);
   }
 
   showGone(path) {
-    this.body.replaceChildren(el('h2', { textContent: path }), el('p', { className: 'note', textContent: 'This file no longer exists.' }));
+    this.show(el('h2', { textContent: path }), el('p', { className: 'note', textContent: 'This file no longer exists.' }));
   }
 }
