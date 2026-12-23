@@ -459,3 +459,11 @@ test('an overlap is over when the edits of one side are thrown away, with their 
     assert.ok(r.app.overlaps.list()[0].endedAt);
   }
 });
+
+test("the contents of a file that the map leaves out aren't shown from a worktree either", async (t) => {
+  const { app, one } = await withWorktrees(t, { 'a.ts': 'a', '.gitignore': '.env\n' });
+  fs.writeFileSync(path.join(one, '.env'), 'KEY=1');
+  await app.onHook(hookOf(one, '1', 'Write', '.env', { created: true }), 1);
+  assert.equal(await app.fileSource('.env', 'one'), null);
+  assert.equal(app.fileDetail('.env'), null);
+});

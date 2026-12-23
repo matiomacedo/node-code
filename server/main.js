@@ -158,7 +158,9 @@ class App {
 
   touchFiles(agent, touches, now) {
     for (const t of touches) {
-      if (t.worktree && t.action === 'edit') this.noteChange(agent, t, now);
+      // The panel shows the contents, so never those of a file that the map leaves out.
+      const mapped = this.index.files.has(t.path) || this.index.elsewhere.has(t.path);
+      if (mapped && t.worktree && t.action === 'edit') this.noteChange(agent, t, now);
       this.reportOverlaps(this.overlaps.touch({ agent, ...t }, now));
     }
   }

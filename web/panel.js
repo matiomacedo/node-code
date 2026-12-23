@@ -349,6 +349,6 @@ export class Panel {
   }
 
   showGone(path) {
-    this.show(el('h2', { textContent: path }), el('p', { className: 'note', textContent: 'This file no longer exists.' }));
+    this.show(el('h2', { textContent: path }), el('p', { className: 'note', textContent: 'Not on the map: the file no longer exists, or the map leaves it out.' }));
   }
 }
