@@ -23,7 +23,8 @@ function readNote() {
 
 function isOwnNote(note) {
   const c = note?.command;
-  const known = note && Object.keys(note).every((key) => key === 'command' || key === 'plugin_sha256');
+  const known = note && Object.keys(note).every((key) => ['command', 'command_sha256', 'plugin_sha256'].includes(key));
+  if (note?.command_sha256 !== undefined && note.command_sha256 !== sha256(JSON.stringify(c))) return false;
   return known && Array.isArray(c) && c.length === 4 && c.every((part) => typeof part === 'string')
     && /[\\/]hook\.js$/.test(c[1]) && c[2] === '--agent' && c[3] === 'ana';
 }

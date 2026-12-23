@@ -259,6 +259,12 @@ const STRANGE = {
   'a file of its own': (dir) => fs.writeFileSync(path.join(dir, 'notes.txt'), 'mine'),
   'a changed plugin': (dir) => fs.appendFileSync(path.join(dir, '__init__.py'), '# mine\n'),
   'another command': (dir) => fs.writeFileSync(path.join(dir, 'command.json'), '{"command":["/bin/mine"]}'),
+  'a changed command': (dir) => {
+    const file = path.join(dir, 'command.json');
+    const note = JSON.parse(fs.readFileSync(file, 'utf8'));
+    note.command[0] = '/opt/mine/node';
+    fs.writeFileSync(file, JSON.stringify(note));
+  },
   'a command.json that is no JSON': (dir) => fs.writeFileSync(path.join(dir, 'command.json'), 'mine'),
   'a strange cache': (dir) => { fs.mkdirSync(path.join(dir, '__pycache__')); fs.writeFileSync(path.join(dir, '__pycache__/mine.pyc'), ''); },
   'a linked file': (dir) => { fs.renameSync(path.join(dir, '__init__.py'), `${dir}.py`); fs.symlinkSync(`${dir}.py`, path.join(dir, '__init__.py')); },
