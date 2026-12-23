@@ -323,10 +323,14 @@ const notice = (text) => {
   $('notice').textContent = text || '';
 };
 
-stream.addEventListener('open', () => notice(''));
+// A server that was stopped refuses each attempt, which the browser goes on with;
+// one started again has another address.
+let failures = 0;
+stream.addEventListener('open', () => { failures = 0; notice(''); });
 stream.addEventListener('error', () => {
-  notice(stream.readyState === EventSource.CLOSED
-    ? 'The server has stopped. Run node-code start to start it again, or /node-code:codebase-map in Claude Code.'
+  failures++;
+  notice(stream.readyState === EventSource.CLOSED || failures > 2
+    ? 'The server has stopped. Run node-code start, or /node-code:codebase-map in Claude Code, and use the page that opens.'
     : 'Lost connection to the server. Retrying.');
 });
 
