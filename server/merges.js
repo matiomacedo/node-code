@@ -19,28 +19,45 @@ const pathspec = (files) => ['--', ...new Set([...files].flatMap((f) => (canon(f
 class Merges {
   constructor(root) {
     this.root = root;
-    this.heads = new Map(); // worktree -> its branch, or commit, when last seen
+    this.heads = new Map(); // worktree -> the branches it had out, or commit, the present one last
   }
 
-  // Remembers a worktree's branch, to know it when the worktree has been removed.
+  // Remembers a worktree's branch, to know it when the worktree has been removed or
+  // has another one out: the edits made on it are still there. Returns the present one.
   see(worktree) {
     const head = headOf(this.root, worktree);
-    if (head) this.heads.set(worktree, head);
+    if (!head) return null;
+    const branches = (this.heads.get(worktree) || []).filter((h) => h !== head && h.startsWith('refs/'));
+    this.heads.set(worktree, [...branches, head]);
+    return head;
   }
 
-  // Checkout -> its commit; null for one that is gone together with its branch,
-  // undefined for one that Git can't tell of. The key null is this checkout.
+  // Checkout -> the commits of its branches, the present one last; none for one that
+  // is gone together with them, undefined for one that Git can't tell of. The key
+  // null is this checkout.
   async commits(worktrees) {
     const out = new Map();
     for (const w of new Set([null, ...worktrees])) {
-      if (w !== null) this.see(w);
-      out.set(w, await this.commitOf(w === null ? 'HEAD' : this.heads.get(w)));
+      const head = w === null ? 'HEAD' : this.see(w);
+      out.set(w, await this.commitsOf(w === null ? [head] : this.heads.get(w), head));
     }
     return out;
   }
 
+  async commitsOf(heads, present) {
+    if (!heads) return undefined;
+    const found = [];
+    for (const head of heads) {
+      const commit = await this.commitOf(head);
+      // A branch that is out has no commit yet, or is kept where headOf can't look.
+      if (commit === undefined || (commit === null && head === present)) return undefined;
+      if (commit) found.push(commit);
+    }
+    return found;
+  }
+
+  // Null for a branch that is gone, undefined when Git can't tell.
   async commitOf(head) {
-    if (!head) return undefined;
     try {
       return (await git(this.root, ['rev-parse', '--verify', '-q', `${head}^{commit}`], LIMITS)).trim();
     } catch (err) {
@@ -51,8 +68,9 @@ class Merges {
   // Where a worktree's branch left this checkout's, or null.
   async baseOf(worktree) {
     const commits = await this.commits([worktree]);
-    if (!commits.get(null) || !commits.get(worktree)) return null;
-    return git(this.root, ['merge-base', commits.get(null), commits.get(worktree)], LIMITS).then((s) => s.trim(), () => null);
+    const [here, there] = [null, worktree].map((w) => commits.get(w)?.at(-1));
+    if (!here || !there) return null;
+    return git(this.root, ['merge-base', here, there], LIMITS).then((s) => s.trim(), () => null);
   }
 
   // For edits [{worktree, file, others}] tells of each whether it is merged into
@@ -77,10 +95,11 @@ class Merges {
     for (const { worktree, file, others = [] } of edits) {
       const from = commits.get(worktree);
       const settled = from !== undefined && !uncommitted.get(worktree)(file);
-      let done = settled && from === null;
-      for (const into of new Set([null, ...others])) {
-        if (done || !settled || !commits.get(into)) continue;
-        done = !(await lacks(worktree, from, commits.get(into))).has(file);
+      let done = settled && !from.length;
+      for (const into of new Set([null, ...others].map((w) => commits.get(w)?.at(-1)))) {
+        if (done || !settled || !into) continue;
+        done = true;
+        for (const commit of from) done &&= !(await lacks(worktree, commit, into)).has(file);
       }
       out.push(done);
     }

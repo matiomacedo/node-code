@@ -136,3 +136,34 @@ test('two worktrees at one commit are each asked about their own files', async (
   const edits = [{ worktree: 'a', file: 'f' }, { worktree: 'b', file: 'g' }];
   assert.deepEqual(await r.merges.merged(edits, await r.merges.commits(['a', 'b'])), [false, false]);
 });
+
+test('an edit committed on a branch that the worktree has left is not merged', async () => {
+  const r = setup();
+  r.write('a', 'f', `${LINES}a\n`);
+  r.commit('a');
+  r.merges.see('a');
+  r.at('a', 'checkout', '-q', '-b', 'other', 'main');
+  assert.equal(await r.is('a'), false);
+  r.main('merge', '-q', 'a');
+  assert.equal(await r.is('a'), true);
+});
+
+test('an edit that a paused rebase has not come to is not merged', async () => {
+  const r = setup();
+  for (const [w, file] of [['a', 'g'], ['a', 'f'], ['main', 'g']]) { r.write(w, file, w); r.commit(w); }
+  assert.throws(() => r.at('a', 'rebase', 'main'));
+  assert.equal(await r.is('a'), false);
+});
+
+test('a branch that Git keeps elsewhere, or has no commit of, is not taken for a deleted one', async () => {
+  const r = setup();
+  r.write('a', 'f', 'a');
+  r.commit('a');
+  const { headOf } = require('../server/worktrees');
+  fs.writeFileSync(path.join(r.dir('main'), '.git/worktrees/a/HEAD'), 'ref: refs/heads/.invalid\n'); // As with reftable.
+  assert.equal(headOf(r.dir('main'), 'a'), 'refs/heads/.invalid');
+  const fresh = new Merges(r.dir('main'));
+  const edits = [{ worktree: 'a', file: 'h' }];
+  fresh.uncommitted = async () => () => false; // Git itself can't read this imitation.
+  assert.deepEqual(await fresh.merged(edits, await fresh.commits(['a'])), [false]);
+});
