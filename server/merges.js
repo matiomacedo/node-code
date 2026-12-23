@@ -68,9 +68,9 @@ class Merges {
     const uncommitted = new Map();
     for (const [w, names] of files) uncommitted.set(w, await this.uncommitted(dirs.get(w), names));
     const known = new Map();
-    const lacks = (from, into, names) => {
-      const key = `${from} ${into}`;
-      if (!known.has(key)) known.set(key, this.lacking(from, into, names));
+    const lacks = (worktree, from, into) => {
+      const key = `${from} ${into} ${worktree}`;
+      if (!known.has(key)) known.set(key, this.lacking(from, into, files.get(worktree)));
       return known.get(key);
     };
     const out = [];
@@ -80,7 +80,7 @@ class Merges {
       let done = settled && from === null;
       for (const into of new Set([null, ...others])) {
         if (done || !settled || !commits.get(into)) continue;
-        done = !(await lacks(from, commits.get(into), files.get(worktree))).has(file);
+        done = !(await lacks(worktree, from, commits.get(into))).has(file);
       }
       out.push(done);
     }

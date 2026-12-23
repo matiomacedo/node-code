@@ -126,3 +126,13 @@ test('names with accents are found in any form', async () => {
   r.main('merge', '-q', 'a');
   assert.equal(await r.is('a', name), true);
 });
+
+test('two worktrees at one commit are each asked about their own files', async () => {
+  const r = setup();
+  r.write('a', 'f', 'a');
+  r.write('a', 'g', 'a');
+  r.commit('a');
+  r.at('b', 'merge', '-q', 'a');
+  const edits = [{ worktree: 'a', file: 'f' }, { worktree: 'b', file: 'g' }];
+  assert.deepEqual(await r.merges.merged(edits, await r.merges.commits(['a', 'b'])), [false, false]);
+});
