@@ -97,8 +97,10 @@
 <div id="search" hidden>
   <div class="box" role="dialog" aria-modal="true" aria-labelledby="search-title">
     <p id="search-title">Go to file</p>
-    <input id="search-input" type="text" autocomplete="off" spellcheck="false" aria-label="File path" aria-controls="search-results">
-    <ol id="search-results"></ol>
+    <input id="search-input" type="text" autocomplete="off" spellcheck="false" aria-label="File path"
+      role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-results">
+    <p id="search-status" role="status"></p>
+    <ol id="search-results" role="listbox" aria-label="Files"></ol>
   </div>
 </div>
 

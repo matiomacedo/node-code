@@ -111,11 +111,17 @@ function createHandler(app, { hookToken, viewerToken }, webDir) {
         return found ? json(res, 200, found) : json(res, 404, { error: 'unknown node' });
       }
       if (route === 'GET /api/insights') return json(res, 200, app.insights());
-      if (route === 'GET /api/summary') return json(res, 200, app.summary(url.searchParams.get('session'), url.searchParams.getAll('agent')));
+      if (route === 'GET /api/summary') {
+        const until = Number(url.searchParams.get('until')) || null;
+        return json(res, 200, app.summary(url.searchParams.get('session'), url.searchParams.getAll('agent'), until));
+      }
       if (route === 'GET /api/git-heat') return json(res, 200, await app.gitHeat());
       if (route === 'POST /api/heat/reset') {
         app.resetHeat();
         return json(res, 200, {});
+      }
+      if (route === 'POST /api/heat/restore') {
+        return app.restoreHeat() ? json(res, 200, {}) : json(res, 409, { error: 'nothing to undo' });
       }
       return json(res, 404, { error: 'not found' });
     }

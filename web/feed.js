@@ -94,7 +94,9 @@ export class Feed {
     time.textContent = clock.format(entry.ts);
     const impact = document.createElement('span');
     impact.className = 'impact';
-    const row = { li, body, verb, label, text, who, impact, paths: [], entry };
+    const error = document.createElement('span');
+    error.className = 'error';
+    const row = { li, body, verb, label, text, who, impact, error, paths: [], entry };
     body.addEventListener('click', () => { if (row.paths.length) this.onFocus(row.paths[row.paths.length - 1]); });
     return row;
   }
@@ -121,5 +123,9 @@ export class Feed {
       row.impact.title = `${e.impact} ${e.impact === 1 ? 'file depends' : 'files depend'} on this`;
       row.body.append(row.impact);
     } else row.impact.remove();
+    if (e.status === 'failed' && e.error) {
+      row.error.textContent = e.error;
+      row.body.append(row.error);
+    } else row.error.remove();
   }
 }

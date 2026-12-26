@@ -315,7 +315,17 @@ export class Panel {
       this.show(head, el('p', { className: 'note', textContent: failed ? 'Could not load the summary.' : 'Loading.' }));
       return;
     }
-    const parts = [head, el('p', { className: 'dir', textContent: who })];
+    const scope = who + (s.until ? `, up to ${timeFormat.format(s.until)}` : '');
+    // While a replay plays, mostly just the time moves on: keep the rest, with its
+    // buttons and any selected text.
+    const facts = JSON.stringify({ ...s, until: null });
+    if (this.scopeLine?.isConnected && this.summaryFacts === facts) {
+      this.scopeLine.textContent = scope;
+      return;
+    }
+    this.summaryFacts = facts;
+    this.scopeLine = el('p', { className: 'dir', textContent: scope });
+    const parts = [head, this.scopeLine];
     const meta = el('dl');
     const pair = (k, v) => meta.append(el('dt', { textContent: k }), el('dd', { textContent: v }));
     pair('Duration', duration(s.durationMs));

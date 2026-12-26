@@ -2,8 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-let fuzzyMatch, rankPaths, extOf, topExtensions, fileFilter;
-test.before(async () => { ({ fuzzyMatch, rankPaths, extOf, topExtensions, fileFilter } = await import('../web/search.js')); });
+let resultsText, fuzzyMatch, rankPaths, extOf, topExtensions, fileFilter;
+test.before(async () => { ({ resultsText, fuzzyMatch, rankPaths, extOf, topExtensions, fileFilter } = await import('../web/search.js')); });
 
 test('fuzzyMatch needs every query character in order, ignoring case', () => {
   assert.ok(fuzzyMatch('APJ', 'web/app.js'));
@@ -64,4 +64,10 @@ test('fileFilter combines extension and status', () => {
   assert.deepEqual(keep({ status: 'edited', exts: new Set(['ts']) }), ['b.ts']);
   assert.deepEqual(keep({ status: 'failed' }), ['c.js']);
   assert.deepEqual(keep({ scoped: true }), ['a.ts', 'b.ts', 'c.js']);
+});
+
+test('a screen reader hears how many files match and which is best', () => {
+  assert.equal(resultsText(0), 'No file matches.');
+  assert.equal(resultsText(1, 'a.js'), '1 file, best is a.js. Arrow keys to move.');
+  assert.equal(resultsText(3000, 'a.js'), 'First 20 of 3000 files, best is a.js. Arrow keys to move.');
 });

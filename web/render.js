@@ -63,6 +63,8 @@ function makeSprite(color, { core }, glow = 1) {
   return c;
 }
 
+const CLEARANCE = 60; // Pixels between a node and the panel beside it, for its name.
+
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -246,6 +248,22 @@ export class Renderer {
     this.invalidate();
   }
 
+  // Moves the view only as far as the node needs not to lie under what covers the
+  // right, so that a click doesn't make the whole graph jump.
+  keepClear(id, rightInset) {
+    const i = this.indexOf.get(id);
+    if (i === undefined) return;
+    this.autoFit = false; // It would frame the graph as if the panel weren't there.
+    if (this.pixelsUnder(i, rightInset) <= 0) return;
+    this.focus = { id, clear: rightInset, until: performance.now() + (this.reducedMotion ? 0 : 500) };
+    this.invalidate();
+  }
+
+  // How far to the left node i has to go to be clear of what covers the right.
+  pixelsUnder(i, rightInset) {
+    return this.toScreen(this.pos[i * 2], this.pos[i * 2 + 1]).x - (this.w - rightInset - CLEARANCE);
+  }
+
   // Camera ---------------------------------------------------------------
   toWorld(sx, sy) {
     return { x: (sx - this.w / 2) / this.cam.k + this.cam.x, y: (sy - this.h / 2) / this.cam.k + this.cam.y };
@@ -301,6 +319,13 @@ export class Renderer {
 
   focusStep(now) {
     const i = this.indexOf.get(this.focus.id);
+    if (this.focus.clear !== undefined) {
+      const over = now > this.focus.until;
+      // From where the node is now: the graph may still be settling.
+      if (i !== undefined) this.cam.x += Math.max(0, this.pixelsUnder(i, this.focus.clear)) / this.cam.k * (over ? 1 : 0.2);
+      if (over || i === undefined) this.focus = null;
+      return;
+    }
     if (i === undefined) {
       if (now > this.focus.giveUpAt) this.focus = null;
       return;
