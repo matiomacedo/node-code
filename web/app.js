@@ -229,18 +229,31 @@ function clearPath() {
   refreshOverlays();
 }
 
-async function openSummary() {
+function openSummary() {
   if (selected) select(null);
   summaryOpen = true;
   panel.open();
   panel.renderSummary(null);
+  loadSummary();
+}
+
+// Of the time being replayed. One request at a time: while one is out, the next
+// waits, and asks for what is shown by then.
+let summaryAsked = null; // 'out', or 'again' when it is out of date already.
+async function loadSummary() {
+  if (summaryAsked) { summaryAsked = 'again'; return; }
+  summaryAsked = 'out';
   const query = new URLSearchParams([...filters.agents].map((k) => ['agent', k]));
   if (filters.session) query.set('session', filters.session);
+  if (!timeline.live) query.set('until', Math.floor(timeline.t));
   const who = filters.agents.size ? [...filters.agents].map(nameOf).join(', ')
     : filters.session ? `${nameOf(filters.session)} and its subagents` : 'All agents';
   const data = await getJSON(`/api/summary?${query}`);
+  const again = summaryAsked === 'again';
+  summaryAsked = null;
   if (!summaryOpen || selected) return;
-  panel.renderSummary(data, who, !data);
+  if (again) loadSummary();
+  else panel.renderSummary(data, who, !data);
 }
 
 async function loadDetail(id) {
@@ -348,7 +361,7 @@ let history = { startedAt: Date.now(), events: [] };
 // dropped, since they would be stale by then.
 const MAX_HISTORY = 20000; // Matches the server's cap.
 let pending = null;
-const newPending = (snapshot = null) => ({ snapshot, entries: new Map(), stats: new Map(), heatReset: false });
+const newPending = (snapshot = null) => ({ snapshot, entries: new Map(), stats: new Map(), heatReset: false, heat: null });
 
 function bufferActivity({ entry, stats }) {
   pending ??= newPending();
@@ -361,7 +374,14 @@ function bufferActivity({ entry, stats }) {
 function bufferHeatReset() {
   pending ??= newPending();
   pending.heatReset = true;
+  pending.heat = null;
   for (const [p, st] of pending.stats) pending.stats.set(p, { ...st, heat: 0 });
+}
+
+function bufferHeatRestored(heat) {
+  pending ??= newPending();
+  pending.heat = heat;
+  for (const [p, st] of pending.stats) pending.stats.set(p, { ...st, heat: heat[p] ?? st.heat });
 }
 
 function flushPending() {
@@ -370,6 +390,7 @@ function flushPending() {
   if (!b) return;
   if (b.snapshot) applySnapshotActivity(b.snapshot);
   if (b.heatReset) for (const st of sessionStats.values()) st.heat = 0;
+  if (b.heat) setHeats(b.heat);
   for (const e of b.entries.values()) feed.upsert(e);
   for (const [p, st] of b.stats) sessionStats.set(p, st);
   if (selected) loadDetail(selected);
@@ -382,6 +403,10 @@ function addHistoryEvent(ev) {
   h.push(ev);
   if (h.length >= 2 * MAX_HISTORY) h.splice(0, h.length - MAX_HISTORY);
   scopedCache = null;
+}
+
+function setHeats(heat) {
+  for (const [p, h] of Object.entries(heat)) if (sessionStats.has(p)) sessionStats.get(p).heat = h;
 }
 
 function setStats(stats) {
@@ -419,6 +444,7 @@ function onTimeline({ live, t, prev, playing }) {
     refreshFeedFilter();
     refreshOverlays();
     refreshAgents();
+    if (summaryOpen) loadSummary();
     return;
   }
   if (!replaying) {
@@ -448,6 +474,7 @@ function onTimeline({ live, t, prev, playing }) {
   refreshAgents();
   refreshFeedFilter();
   if (trailOn) refreshOverlays();
+  if (summaryOpen) loadSummary();
 }
 let replaying = false;
 let lastReplayRefresh = 0;
@@ -690,6 +717,12 @@ stream.addEventListener('heat-reset', () => {
   if (selected) loadDetail(selected);
 });
 
+stream.addEventListener('heat-restored', (e) => {
+  const { heat } = JSON.parse(e.data);
+  if (timeline.live) { setHeats(heat); applyHeat(); } else bufferHeatRestored(heat);
+  if (selected) loadDetail(selected);
+});
+
 function alertText(a) {
   if (a.kind === 'thrash') return `${a.path} edited ${a.count} times in 10 minutes`;
   return `"${a.label}" failed ${a.count} times in a row`;
@@ -700,7 +733,8 @@ const NOTE_MS = 12000; // A note leaves by itself; it stays in the list.
 
 // path, if any, is where a click on the text goes.
 // id, if any, is that of the overlap it tells of.
-function addToast(kind, heading, message, path, id = '') {
+// action, if any, is a button {label, run} under the text.
+function addToast(kind, heading, message, path, id = '', action = null) {
   const box = $('toasts');
   const toast = document.createElement('div');
   toast.className = `toast ${kind}`;
@@ -721,7 +755,16 @@ function addToast(kind, heading, message, path, id = '') {
   close.textContent = '×';
   close.setAttribute('aria-label', 'Dismiss');
   close.addEventListener('click', () => toast.remove());
-  toast.append(title, text, close);
+  toast.append(title, text);
+  if (action) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'action';
+    button.textContent = action.label;
+    button.addEventListener('click', () => { toast.remove(); action.run(); });
+    toast.append(button);
+  }
+  toast.append(close);
   box.append(toast);
   if (kind === 'note') setTimeout(() => toast.remove(), NOTE_MS);
   // Notes make way first, so a burst of them can't hide a warning.
@@ -757,7 +800,14 @@ $('heat-toggle').addEventListener('click', (e) => {
   e.target.textContent = renderer.heatVisible ? 'Hide heat' : 'Show heat';
   renderer.invalidate();
 });
-$('heat-reset').addEventListener('click', () => fetch(api('/api/heat/reset'), { method: 'POST' }));
+const post = (p) => fetch(api(p), { method: 'POST' }).catch(() => null);
+$('heat-reset').addEventListener('click', async () => {
+  const res = await post('/api/heat/reset');
+  if (!res?.ok) return;
+  for (const old of [...$('toasts').children]) if (old.dataset.overlap === 'heat-reset') old.remove();
+  addToast('note', 'Heat was reset', 'Counts in the details panel stay.', null, 'heat-reset',
+    { label: 'Undo', run: () => post('/api/heat/restore') });
+});
 $('heat-source').addEventListener('click', async (e) => {
   const btn = e.currentTarget;
   if (heatSource === 'git') heatSource = 'session';
@@ -841,7 +891,7 @@ lightQuery.addEventListener('change', () => { if (themeMode === 'auto') applyThe
 applyTheme();
 
 // Search ----------------------------------------------------------------
-const search = new SearchBox($('search'), $('search-input'), $('search-title'), $('search-results'), {
+const search = new SearchBox($('search'), $('search-input'), $('search-title'), $('search-results'), $('search-status'), {
   paths: () => tree.files.keys(),
   onPick: (path, mode) => {
     if (mode === 'path' && selected) showPath(selected, path);
@@ -948,7 +998,10 @@ canvas.addEventListener('pointerup', () => {
     return;
   }
   if (!node) { if (selected) select(null); return; }
-  if (node.kind === 'file') select(node.id === selected ? null : node.id);
+  if (node.kind === 'file') {
+    select(node.id === selected ? null : node.id);
+    if (selected && innerWidth > 720) renderer.keepClear(node.id, PANEL_WIDTH);
+  }
   else if (node.kind === 'folder') {
     if (node.id !== '.') { tree.toggle(node.id); rebuildGraph(); }
   } else {

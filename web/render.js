@@ -63,6 +63,8 @@ function makeSprite(color, { core }, glow = 1) {
   return c;
 }
 
+const CLEARANCE = 60; // Pixels between a node and the panel beside it, for its name.
+
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -246,6 +248,20 @@ export class Renderer {
     this.invalidate();
   }
 
+  // Moves the view only as far as the node needs not to lie under what covers the
+  // right, so that a click doesn't make the whole graph jump.
+  keepClear(id, rightInset) {
+    const i = this.indexOf.get(id);
+    if (i === undefined) return;
+    const { x } = this.toScreen(this.pos[i * 2], this.pos[i * 2 + 1]);
+    const under = x - (this.w - rightInset - CLEARANCE);
+    if (under <= 0) return;
+    const now = performance.now();
+    this.autoFit = false;
+    this.focus = { id, shift: this.cam.x + under / this.cam.k, until: now + (this.reducedMotion ? 0 : 500) };
+    this.invalidate();
+  }
+
   // Camera ---------------------------------------------------------------
   toWorld(sx, sy) {
     return { x: (sx - this.w / 2) / this.cam.k + this.cam.x, y: (sy - this.h / 2) / this.cam.k + this.cam.y };
@@ -300,6 +316,12 @@ export class Renderer {
   }
 
   focusStep(now) {
+    if (this.focus.shift !== undefined) {
+      const over = now > this.focus.until;
+      this.cam.x += (this.focus.shift - this.cam.x) * (over ? 1 : 0.2);
+      if (over) this.focus = null;
+      return;
+    }
     const i = this.indexOf.get(this.focus.id);
     if (i === undefined) {
       if (now > this.focus.giveUpAt) this.focus = null;

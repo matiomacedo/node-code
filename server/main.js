@@ -394,13 +394,13 @@ class App {
   }
 
   // Of a session with its subagents, of the agents listed, of what is in both, or of all.
-  summary(session, agents = []) {
+  summary(session, agents = [], until = null) {
     let keys = agents.length ? new Set(agents) : null;
     if (session) {
       const family = this.agents.family(session);
       keys = keys ? new Set([...keys].filter((k) => family.has(k))) : family;
     }
-    return this.state.summary(keys, this.importedBy);
+    return this.state.summary(keys, this.importedBy, until);
   }
 
   // Commit counts per indexed file over recent history; unavailable outside git.
@@ -418,6 +418,12 @@ class App {
   resetHeat() {
     this.state.resetHeat();
     this.broadcast('heat-reset', {});
+  }
+
+  restoreHeat() {
+    const heat = this.state.restoreHeat();
+    if (heat) this.broadcast('heat-restored', { heat });
+    return heat !== null;
   }
 
   addClient(req, res) {

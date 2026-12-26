@@ -90,6 +90,24 @@ test('a jump puts the node in the middle of what the panel leaves free', () => {
   assert.equal(Math.round(r.toScreen(500, 300).x), (r.w - 400) / 2);
 });
 
+test('a clicked node under the panel moves just clear of it, and another stays', () => {
+  const r = make();
+  show(r, ['left', 'right'], [0, 0, 0, 0]);
+  const free = r.w - 400;
+  const at = (sx) => r.toWorld(sx, 100);
+  show(r, ['left', 'right'], [at(50).x, at(50).y, at(r.w - 20).x, at(r.w - 20).y]);
+  r.keepClear('left', 400);
+  assert.equal(r.focus, null);
+  const { k } = r.cam;
+  r.keepClear('right', 400);
+  r.focus.until = 0;
+  runFrame();
+  const now = r.toScreen(r.pos[2], r.pos[3]);
+  assert.ok(now.x < free && now.x > free - 100, `${now.x}`);
+  assert.equal(Math.round(now.y), 100);
+  assert.equal(r.cam.k, k);
+});
+
 test('a jump to a node that never arrives gives up and the render loop stops', () => {
   const r = make();
   show(r, ['a'], [0, 0]);

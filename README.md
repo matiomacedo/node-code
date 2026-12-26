@@ -113,7 +113,7 @@ The server also exits on its own after 30 minutes with no page open and no activ
 - **Hover** a node for its full path. Labels also appear when you zoom in.
 - **Click a file** to open its details and show its dependency edges. The panel also shows the file's contents and, in a git repo, what changed since the last commit (Claude's edits and your own), with changed lines marked. This is read from disk by the local server and uses no model tokens. **Click a folder** to collapse or expand it. **Click "N more"** to show more files in a very large folder.
 - **Click a feed entry** to jump to its node.
-- **Hide heat** or **Reset heat** at the bottom left. Resetting keeps the read and edit counts in the details panel.
+- **Hide heat** or **Reset heat** at the bottom left. Resetting keeps the read and edit counts in the details panel, and the note that appears can undo it.
 - **Pause motion** at the bottom left stops the graph's slow ambient drift; **Resume motion** starts it again. The choice is remembered in that browser. Motion starts paused if Reduce motion is on in your system settings, and it pauses while the tab is hidden.
 - **Hide activity** at the top right slides the feed away; the same button then reads **Show activity**.
 - **Esc** closes the details panel.
@@ -136,8 +136,8 @@ Every session and every subagent is an agent with its own ring. A file an agent 
 
 - **Search** with Cmd-K (Ctrl-K), `/` or the Search button: type part of a path and press Enter to jump to the file.
 - **Filter** with the bar under the repo name: file extensions, status (touched, read, edited, failed), and, when there is more than one, session with its subagents. Files that don't match are dimmed and their feed rows hidden.
-- **Replay** with the timeline at the bottom: drag it back to see the heat, the feed, the agents and the overlaps as they were, **Play** at 1×, 10× or 50×, and **Live** to return. Live activity keeps arriving while you scrub and is applied when you return.
-- **Summary** at the bottom left: duration, counts, hotspots, the files edited and created (they open on the Changes tab), files edited without being read first, files that import an edited file but were never read, and failed calls.
+- **Replay** with the timeline at the bottom: drag it back to see the heat, the feed, the agents, the overlaps and the summary as they were, **Play** at 1×, 10× or 50×, and **Live** to return. Live activity keeps arriving while you scrub and is applied when you return.
+- **Summary** at the bottom left: duration, counts, hotspots, the files edited and created (they open on the Changes tab), files edited without being read first, files that import an edited file but were never read, and failed calls. While you replay, it covers the session up to that time and says so.
 - **Alerts** pop up at the bottom right when agents overlap, one file is edited 5 times in 10 minutes or the same agent's Bash command fails 3 times in a row.
 
 | Search | Filter by extension |

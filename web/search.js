@@ -106,11 +106,12 @@ export function fileFilter({ exts = new Set(), status = 'all', stats = new Map()
 
 // The overlay. mode 'jump' or 'path'; onPick(path, mode) runs on Enter or click.
 export class SearchBox {
-  constructor(root, input, title, list, { paths, onPick, onClose }) {
+  constructor(root, input, title, list, status, { paths, onPick, onClose }) {
     this.root = root;
     this.input = input;
     this.title = title;
     this.list = list;
+    this.status = status; // What a screen reader hears of the results.
     this.paths = paths;
     this.onPick = onPick;
     this.onClose = onClose || (() => {});
@@ -151,9 +152,14 @@ export class SearchBox {
     this.hits = q.trim() ? rankPaths(q, this.paths()) : [];
     this.active = 0;
     this.list.textContent = '';
+    const n = this.hits.length;
+    this.input.setAttribute('aria-expanded', String(n > 0));
+    this.input.removeAttribute('aria-activedescendant');
+    this.status.textContent = !q.trim() ? '' : !n ? 'No file matches.' : `${n} ${n === 1 ? 'file' : 'files'}. Arrow keys to move.`;
     if (!q.trim()) {
       const li = document.createElement('li');
       li.className = 'hint';
+      li.setAttribute('role', 'presentation');
       li.textContent = 'Type part of a path. Arrow keys to move, Enter to pick, Esc to close.';
       this.list.append(li);
       return;
@@ -161,6 +167,7 @@ export class SearchBox {
     if (!this.hits.length) {
       const li = document.createElement('li');
       li.className = 'hint';
+      li.setAttribute('role', 'presentation');
       li.textContent = 'No file matches.';
       this.list.append(li);
       return;
@@ -170,6 +177,9 @@ export class SearchBox {
       const b = document.createElement('button');
       b.type = 'button';
       b.tabIndex = -1;
+      b.id = `search-hit-${i}`;
+      b.setAttribute('role', 'option');
+      li.setAttribute('role', 'presentation');
       const marks = new Set(h.positions);
       let run = '';
       let runMarked = false;
@@ -196,7 +206,11 @@ export class SearchBox {
     const items = this.list.querySelectorAll('button');
     if (!items.length) return;
     this.active = (i + items.length) % items.length;
-    items.forEach((b, k) => b.classList.toggle('on', k === this.active));
+    items.forEach((b, k) => {
+      b.classList.toggle('on', k === this.active);
+      b.setAttribute('aria-selected', String(k === this.active));
+    });
+    this.input.setAttribute('aria-activedescendant', items[this.active].id);
     items[this.active].scrollIntoView({ block: 'nearest' });
   }
 

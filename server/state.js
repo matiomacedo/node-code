@@ -41,6 +41,7 @@ class ActivityState {
     this.pending = new Map();
     this.feed = [];
     this.touches = new Map();
+    this.heatBefore = null; // path -> heat before the last reset
   }
 
   apply(ev, now) {
@@ -242,7 +243,16 @@ class ActivityState {
   }
 
   resetHeat() {
+    this.heatBefore = new Map([...this.touches].map(([p, s]) => [p, s.heat]));
     for (const s of this.touches.values()) s.heat = 0;
+  }
+
+  // Undoes the last reset, once: the heat of each file, or null with nothing to undo.
+  restoreHeat() {
+    if (!this.heatBefore) return null;
+    for (const [p, heat] of this.heatBefore) this.touches.get(p).heat += heat;
+    this.heatBefore = null;
+    return Object.fromEntries([...this.touches].map(([p, s]) => [p, s.heat]));
   }
 
   snapshot() {
@@ -250,9 +260,10 @@ class ActivityState {
   }
 
   // Review of a set of agents, or of all of them when agents is null. importedBy
-  // is the reverse import graph, for dependents of changed files.
-  summary(agents, importedBy) {
-    const events = agents ? this.history.filter((e) => agents.has(e.agent)) : this.history;
+  // is the reverse import graph, for dependents of changed files. until, if any, is
+  // the time up to which it goes.
+  summary(agents, importedBy, until = null) {
+    const events = this.history.filter((e) => (!agents || agents.has(e.agent)) && (until === null || e.ts <= until));
     const spots = new Map();
     const read = new Set();
     const seen = new Set(); // Any read, edit or create pulse: Claude has looked at or changed it.
@@ -294,6 +305,7 @@ class ActivityState {
     const total = (s) => s.reads + s.edits + s.fails;
     return {
       agents: agents ? [...agents] : null,
+      until,
       startedAt,
       endedAt,
       durationMs: events.length ? endedAt - startedAt : 0,

@@ -253,12 +253,21 @@ test('server end to end through the real hook script', async (t) => {
   });
 
   await t.test('heat reset keeps session stats', async () => {
+    const stats = async () => JSON.parse((await req(entry, `/api/file?id=src/a.ts&t=${entry.viewerToken}`)).body).stats;
+    const before = (await stats()).heat;
     const r = await req(entry, `/api/heat/reset?t=${entry.viewerToken}`, { method: 'POST' });
     assert.equal(r.status, 200);
     await stream.next((m) => m.event === 'heat-reset');
-    const a = JSON.parse((await req(entry, `/api/file?id=src/a.ts&t=${entry.viewerToken}`)).body);
-    assert.equal(a.stats.heat, 0);
-    assert.equal(a.stats.reads, 1);
+    const a = await stats();
+    assert.equal(a.heat, 0);
+    assert.equal(a.reads, 1);
+    const undo = () => req(entry, `/api/heat/restore?t=${entry.viewerToken}`, { method: 'POST' });
+    assert.equal((await undo()).status, 200);
+    const told = await stream.next((m) => m.event === 'heat-restored');
+    assert.equal(told.data.heat['src/a.ts'], before);
+    assert.equal((await undo()).status, 409);
+    const past = await req(entry, `/api/summary?until=1&t=${entry.viewerToken}`);
+    assert.equal(JSON.parse(past.body).calls, 0);
   });
 });
 

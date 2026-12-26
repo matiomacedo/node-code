@@ -394,6 +394,30 @@ test('summary reports counts, edited-without-read, unread dependents and failure
   assert.deepEqual(s2.edited, []);
 });
 
+test('a summary of the past knows nothing of what came later', () => {
+  const s = new ActivityState();
+  s.apply(edit('e1', 'a'), 10);
+  s.apply(edit('e2', 'b'), 20);
+  const past = s.summary(null, new Map(), 15);
+  assert.deepEqual([past.calls, past.edited, past.endedAt, past.until], [1, ['a'], 10, 15]);
+  assert.equal(s.summary(null, new Map(), 5).calls, 0);
+  assert.equal(s.summary(null, new Map()).until, null);
+});
+
+test('heat that was reset comes back, with what came since on top', () => {
+  const s = new ActivityState();
+  s.apply(edit('e1', 'a'), 10);
+  s.apply(edit('e2', 'a'), 11);
+  s.apply(edit('e3', 'b'), 12);
+  assert.equal(s.restoreHeat(), null, 'nothing was reset');
+  s.resetHeat();
+  s.apply(edit('e4', 'a'), 13);
+  s.apply(edit('e5', 'c'), 14);
+  assert.deepEqual(s.restoreHeat(), { a: 3, b: 1, c: 1 });
+  assert.equal(s.stats('a').heat, 3);
+  assert.equal(s.restoreHeat(), null, 'only once');
+});
+
 test('summary: a file Claude created counts as read, and edited importers are not unread', () => {
   const s = new ActivityState();
   s.apply(ev({ id: 'w', tool: 'Write', kind: 'edit', phase: 'end', targets: [{ path: 'n', action: 'create', heat: true }] }), 1);

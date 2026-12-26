@@ -315,7 +315,8 @@ export class Panel {
       this.show(head, el('p', { className: 'note', textContent: failed ? 'Could not load the summary.' : 'Loading.' }));
       return;
     }
-    const parts = [head, el('p', { className: 'dir', textContent: who })];
+    const time = s.until ? `, up to ${timeFormat.format(s.until)}` : '';
+    const parts = [head, el('p', { className: 'dir', textContent: `${who}${time}` })];
     const meta = el('dl');
     const pair = (k, v) => meta.append(el('dt', { textContent: k }), el('dd', { textContent: v }));
     pair('Duration', duration(s.durationMs));
