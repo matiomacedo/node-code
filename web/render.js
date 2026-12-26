@@ -253,13 +253,15 @@ export class Renderer {
   keepClear(id, rightInset) {
     const i = this.indexOf.get(id);
     if (i === undefined) return;
-    const { x } = this.toScreen(this.pos[i * 2], this.pos[i * 2 + 1]);
-    const under = x - (this.w - rightInset - CLEARANCE);
-    if (under <= 0) return;
-    const now = performance.now();
-    this.autoFit = false;
-    this.focus = { id, shift: this.cam.x + under / this.cam.k, until: now + (this.reducedMotion ? 0 : 500) };
+    this.autoFit = false; // It would frame the graph as if the panel weren't there.
+    if (this.pixelsUnder(i, rightInset) <= 0) return;
+    this.focus = { id, clear: rightInset, until: performance.now() + (this.reducedMotion ? 0 : 500) };
     this.invalidate();
+  }
+
+  // How far to the left node i has to go to be clear of what covers the right.
+  pixelsUnder(i, rightInset) {
+    return this.toScreen(this.pos[i * 2], this.pos[i * 2 + 1]).x - (this.w - rightInset - CLEARANCE);
   }
 
   // Camera ---------------------------------------------------------------
@@ -316,13 +318,14 @@ export class Renderer {
   }
 
   focusStep(now) {
-    if (this.focus.shift !== undefined) {
+    const i = this.indexOf.get(this.focus.id);
+    if (this.focus.clear !== undefined) {
       const over = now > this.focus.until;
-      this.cam.x += (this.focus.shift - this.cam.x) * (over ? 1 : 0.2);
-      if (over) this.focus = null;
+      // From where the node is now: the graph may still be settling.
+      if (i !== undefined) this.cam.x += Math.max(0, this.pixelsUnder(i, this.focus.clear)) / this.cam.k * (over ? 1 : 0.2);
+      if (over || i === undefined) this.focus = null;
       return;
     }
-    const i = this.indexOf.get(this.focus.id);
     if (i === undefined) {
       if (now > this.focus.giveUpAt) this.focus = null;
       return;

@@ -59,8 +59,17 @@ export function fuzzyMatch(query, text) {
   return best;
 }
 
+const SHOWN = 20;
+
+// What a screen reader says of the results: how many there are, and the best one.
+export function resultsText(total, first) {
+  if (!total) return 'No file matches.';
+  const files = total > SHOWN ? `First ${SHOWN} of ${total} files` : total === 1 ? '1 file' : `${total} files`;
+  return `${files}, best is ${first}. Arrow keys to move.`;
+}
+
 // The best `limit` paths for a query, best first; ties go to the shorter path.
-export function rankPaths(query, paths, limit = 20) {
+export function rankPaths(query, paths, limit = SHOWN) {
   const hits = [];
   for (const path of paths) {
     const m = fuzzyMatch(query, path);
@@ -149,13 +158,14 @@ export class SearchBox {
 
   update() {
     const q = this.input.value;
-    this.hits = q.trim() ? rankPaths(q, this.paths()) : [];
+    const all = q.trim() ? rankPaths(q, this.paths(), Infinity) : [];
+    this.hits = all.slice(0, SHOWN);
     this.active = 0;
     this.list.textContent = '';
     const n = this.hits.length;
     this.input.setAttribute('aria-expanded', String(n > 0));
     this.input.removeAttribute('aria-activedescendant');
-    this.status.textContent = !q.trim() ? '' : !n ? 'No file matches.' : `${n} ${n === 1 ? 'file' : 'files'}. Arrow keys to move.`;
+    this.status.textContent = !q.trim() ? '' : resultsText(all.length, this.hits[0]?.path);
     if (!q.trim()) {
       const li = document.createElement('li');
       li.className = 'hint';

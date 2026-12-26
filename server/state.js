@@ -243,6 +243,8 @@ class ActivityState {
   }
 
   resetHeat() {
+    // A second reset in a row has nothing to add, and mustn't lose what the first one saved.
+    if (![...this.touches.values()].some((s) => s.heat)) return;
     this.heatBefore = new Map([...this.touches].map(([p, s]) => [p, s.heat]));
     for (const s of this.touches.values()) s.heat = 0;
   }

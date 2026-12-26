@@ -108,6 +108,19 @@ test('a clicked node under the panel moves just clear of it, and another stays',
   assert.equal(r.cam.k, k);
 });
 
+test('a clicked node stays clear of the panel while the graph is still settling', () => {
+  const r = make();
+  r.autoFit = true;
+  show(r, ['left', 'right'], [0, 0, 100, 0]);
+  r.keepClear('left', 400);
+  assert.equal(r.autoFit, false);
+  r.keepClear('right', 400);
+  r.pos[2] += 80;
+  r.focus.until = 0;
+  runFrame();
+  assert.ok(r.toScreen(r.pos[2], r.pos[3]).x <= r.w - 400, 'from where it is now');
+});
+
 test('a jump to a node that never arrives gives up and the render loop stops', () => {
   const r = make();
   show(r, ['a'], [0, 0]);

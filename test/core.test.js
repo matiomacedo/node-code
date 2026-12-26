@@ -416,6 +416,9 @@ test('heat that was reset comes back, with what came since on top', () => {
   assert.deepEqual(s.restoreHeat(), { a: 3, b: 1, c: 1 });
   assert.equal(s.stats('a').heat, 3);
   assert.equal(s.restoreHeat(), null, 'only once');
+  s.resetHeat();
+  s.resetHeat();
+  assert.deepEqual(s.restoreHeat(), { a: 3, b: 1, c: 1 }, 'a second reset in a row loses nothing');
 });
 
 test('summary: a file Claude created counts as read, and edited importers are not unread', () => {
