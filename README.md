@@ -148,7 +148,7 @@ Every session and every subagent is an agent with its own ring. A file an agent 
 
 - **Affected if changed** in the file panel lists every file that imports it, directly or indirectly. **Highlight** rings them in the graph. Edits in the feed show the same count as **→ N**.
 - **Find path to…** in the file panel: pick another file to see the chain of imports that connects them.
-- **Insights** rings files in import cycles, the 15 most imported files, and parsed files with no imports either way (tests excluded).
+- **Insights** rings files in import cycles, the 15 most imported files, and parsed files with no imports either way (tests excluded). Python cycles closed only by imports inside functions or under `TYPE_CHECKING` have their own ring, since those imports don't run when the file loads.
 - **Trail** draws the order of the last 30 files Claude touched.
 - **Heat: this session** switches to **Heat: git, 90 days**, which colors files by how many of the last 500 commits in 90 days changed them.
 - **Theme** cycles auto, light and dark. **Export PNG** saves the current view.
@@ -170,10 +170,10 @@ Node size and glow grow with the session's touch count. Grep, Glob and read-only
 | Language | Extensions | Handles |
 | --- | --- | --- |
 | JavaScript and TypeScript | `.js .jsx .mjs .cjs .ts .tsx .mts .cts` | ESM, CommonJS, dynamic imports, re-exports, `.js` to `.ts` mapping, index files, `paths` and `baseUrl` from the root `tsconfig.json` |
-| Python | `.py .pyi` | `import`, `from`, multi-line and relative imports, `__all__`, `src/` layouts, sibling scripts |
+| Python | `.py .pyi` | `import`, `from`, multi-line and relative imports, `__all__`, `src/` layouts, sibling scripts, packages in subfolders and in the repo's other projects (`pyproject.toml`, `setup.py`, `setup.cfg`) |
 | C and C++ | `.c .h .cc .cpp .cxx .hh .hpp .hxx` | `#include "..."` beside the file, in `include/` and `src/`, or by a unique path suffix; `<...>` includes only when they match a repo file |
 | Go | `.go` | Package imports under any `go.mod` module in the repo, to that package's non-test files |
-| Rust | `.rs` | `mod x;`, `use crate::`, `super::`, `self::` and bare module paths, nested `{}` groups |
+| Rust | `.rs` | `mod x;`, `use crate::`, `super::`, `self::` and bare module paths, nested `{}` groups, the repo's other crates by the name in their `Cargo.toml` |
 | Java, Kotlin, Scala | `.java .kt .kts .scala` | Class, static, wildcard and Scala selector imports, through each file's `package` |
 | C# | `.cs` | `using`, `global using`, `using static` and aliases, through each file's `namespace` |
 | Ruby | `.rb` | `require_relative`, and `require` from `lib/` |

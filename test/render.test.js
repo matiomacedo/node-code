@@ -184,7 +184,7 @@ const recordingCtx = (log) => () => new Proxy({ globalAlpha: 1 }, {
 
 test('both themes define the same keys, including every key the app relies on', () => {
   const required = ['bg', 'edge', 'edgeDim', 'label', 'labelDim', 'folder', 'file', 'more', 'reading', 'editing',
-    'created', 'failed', 'imports', 'importedBy', 'selected', 'hover', 'blast', 'path', 'cycles', 'hubs', 'orphans', 'trail'];
+    'created', 'failed', 'imports', 'importedBy', 'selected', 'hover', 'blast', 'path', 'cycles', 'later', 'hubs', 'orphans', 'trail'];
   assert.deepEqual(Object.keys(THEMES.light).sort(), Object.keys(THEMES.dark).sort());
   for (const k of required) assert.ok(k in THEMES.dark, k);
   for (const name of ['dark', 'light']) {

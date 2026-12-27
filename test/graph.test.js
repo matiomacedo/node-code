@@ -43,6 +43,17 @@ test('cycles finds groups of two or more and ignores self-imports', () => {
   assert.deepEqual(cycles(deps), [['a.ts', 'b.ts', 'c.ts'], ['x.ts', 'y.ts']]);
 });
 
+test('insights tells cycles at load from those closed only by later imports', () => {
+  const imp = (target, later) => ({ spec: target, targets: [target], ...(later ? { later: [target] } : {}) });
+  const deps = new Map([
+    ['a.py', { imports: [imp('b.py')] }], ['b.py', { imports: [imp('a.py'), imp('c.py')] }], ['c.py', { imports: [imp('a.py', true)] }],
+    ['x.py', { imports: [imp('y.py')] }], ['y.py', { imports: [imp('x.py', true)] }],
+  ]);
+  const out = insights(deps, new Map(), new Set(deps.keys()));
+  assert.deepEqual(out.cycles, [['a.py', 'b.py']]);
+  assert.deepEqual(out.laterCycles, [['c.py'], ['x.py', 'y.py']]);
+});
+
 test('cycles handles a long chain without overflowing the stack', () => {
   const edges = {};
   const n = 50000;

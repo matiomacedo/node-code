@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { parserFor } = require('../parsers/registry');
+const { readCrate } = require('../resolvers/rust');
 
 const parse = (file, src) => parserFor(file).parse(src);
 const specs = (file, src) => parse(file, src).imports.map((i) => i.spec);
@@ -213,6 +214,26 @@ test('review fixes: Rust crate roots in tests/, src/bin/ and examples/', () => {
   assert.deepEqual(resolve('tests/it.rs', { spec: 'crate::common::helper' }, c), ['tests/common/mod.rs']);
 });
 
+test('Rust: imports between the crates of a workspace', () => {
+  const crates = [{ dir: 'crates/ana-client', name: 'ana_client', lib: 'crates/ana-client/src/lib.rs' },
+    { dir: 'demo/core', name: 'core_lib', lib: 'demo/core/lib/root.rs' }];
+  const c = ctx(['crates/ana-client/src/lib.rs', 'crates/ana-client/src/agents.rs', 'crates/ana-client/tests/agents.rs',
+    'crates/gui/src/main.rs', 'crates/gui/src/app.rs', 'demo/core/lib/root.rs', 'demo/core/lib/net.rs'], { project: { crates } });
+  assert.deepEqual(resolve('crates/ana-client/tests/agents.rs', { spec: 'ana_client::agents::Agent' }, c), ['crates/ana-client/src/agents.rs']);
+  assert.deepEqual(resolve('crates/gui/src/app.rs', { spec: 'ana_client::Error' }, c), ['crates/ana-client/src/lib.rs']);
+  assert.deepEqual(resolve('crates/gui/src/app.rs', { spec: 'core_lib::net' }, c), ['demo/core/lib/net.rs']);
+  assert.deepEqual(resolve('crates/gui/src/app.rs', { spec: 'serde::Serialize' }, c), []);
+});
+
+test('Cargo.toml: the name a crate is imported by, and its library file', () => {
+  const read = (text) => readCrate('crates/x/Cargo.toml', text);
+  assert.deepEqual(read('[package]\nname = "my-crate" # c\n[dependencies]\nname = "no"\n'),
+    { dir: 'crates/x', name: 'my_crate', lib: 'crates/x/src/lib.rs' });
+  assert.deepEqual(read('[lib]\nname = "short"\npath = "lib/root.rs"\n[package]\nname = "long-name"\n'),
+    { dir: 'crates/x', name: 'short', lib: 'crates/x/lib/root.rs' });
+  assert.equal(read('[workspace]\nmembers = ["a"]\n'), null);
+});
+
 test('review fixes: SCSS with() config is not an import, .sass is not parsed', () => {
   const p = parse('a.scss', '@use "config" with ($primary: "blue", $x: "y");\n@forward "lib" show mixin;\n');
   assert.deepEqual(p.imports.map((i) => i.spec), ['config', 'lib']);
@@ -222,6 +243,33 @@ test('review fixes: SCSS with() config is not an import, .sass is not parsed', (
 test('review fixes: Go group names skip struct fields and continuation lines', () => {
   const p = parse('a.go', 'package a\ntype (\n\tFoo struct {\n\t\tBar int\n\t\tbaz string\n\t}\n\tID int\n)\nvar (\n\tx = f(\n\t\tNotAName,\n\t)\n\tY = 2\n)\n');
   assert.deepEqual(p.symbols.sort(), ['Foo', 'ID', 'Y', 'x']);
+});
+
+test('indexer worker finds crates and Python projects, and marks later imports', async (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const { Worker } = require('node:worker_threads');
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'nc-worker-')));
+  const files = {
+    'c/a/Cargo.toml': '[package]\nname = "crate-a"\n', 'c/a/src/lib.rs': 'pub mod net;\n', 'c/a/src/net.rs': '',
+    'c/b/src/main.rs': 'use crate_a::net;\n',
+    'p/core/pyproject.toml': '', 'p/core/ana/__init__.py': '', 'p/core/ana/b.py': '', 'p/core/ana/c.py': '',
+    'p/cli/m.py': 'from ana import b\ndef f():\n    from ana import c\n',
+  };
+  for (const [f, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+    fs.writeFileSync(path.join(root, f), text);
+  }
+  const worker = new Worker(path.join(__dirname, '../server/indexer.worker.js'), { workerData: { root } });
+  t.after(async () => { await worker.terminate(); fs.rmSync(root, { recursive: true, force: true }); });
+  const out = await new Promise((resolve, reject) => {
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.postMessage({ added: Object.keys(files) });
+  });
+  assert.deepEqual(out['c/b/src/main.rs'].imports[0].targets, ['c/a/src/net.rs']);
+  assert.deepEqual(out['p/cli/m.py'].imports, [{ spec: 'ana',
+    targets: ['p/core/ana/__init__.py', 'p/core/ana/b.py', 'p/core/ana/c.py'], later: ['p/core/ana/c.py'] }]);
 });
 
 test('indexer worker re-reads go.mod when it changes and sees new files', async (t) => {

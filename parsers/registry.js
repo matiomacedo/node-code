@@ -28,10 +28,12 @@ const { resolveHtml } = require('../resolvers/html');
 // To add a language, register {language, parse, resolve} for its extensions.
 // parse(source)                  -> {imports: [{spec, ...}], exports: [], symbols: [], pkg?}
 //   Each import is passed back to resolve as is; only spec is shown in the page.
+//   deferred marks one that doesn't run when the file loads; loadNames lists the
+//   names that do, when only some of names do.
 //   pkg is the file's declared package or namespace, for ctx.declared.
 // resolve(imp, fromFile, ctx)    -> array of repo-relative files
-//   ctx = {has(rel), tsconfig, project: {goModules, psr4}, filesIn(dir),
-//          named(basename), declared(pkg)}
+//   ctx = {has(rel), tsconfig, project: {goModules, psr4, crates}, filesIn(dir),
+//          named(basename), declared(pkg), pythonProjects}
 const parsers = new Map();
 
 function register(extensions, parser) {

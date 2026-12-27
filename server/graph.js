@@ -1,6 +1,6 @@
 'use strict';
 // Pure analysis over the import graph built in App.onIndexed: deps maps a file
-// to its parse record ({imports: [{targets}]}), importedBy maps a file to the
+// to its parse record ({imports: [{targets, later}]}), importedBy maps a file to the
 // Set of files importing it.
 const { isTestFile } = require('./related');
 
@@ -10,6 +10,13 @@ const TOP_HUBS = 15;
 function importsOf(deps, rel) {
   const out = new Set();
   for (const { targets } of deps.get(rel)?.imports || []) for (const t of targets) out.add(t);
+  return out;
+}
+
+// The same, without the targets that don't load with the file.
+function loadedBy(deps, rel) {
+  const out = new Set();
+  for (const { targets, later = [] } of deps.get(rel)?.imports || []) for (const t of targets) if (!later.includes(t)) out.add(t);
   return out;
 }
 
@@ -63,7 +70,7 @@ function shortestPath(from, to, deps, importedBy) {
 
 // Tarjan's strongly connected components, iterative so a long import chain in a
 // big repo cannot overflow the call stack. Only groups of 2+ files are cycles.
-function cycles(deps) {
+function cycles(deps, edgesOf = importsOf) {
   const index = new Map();
   const low = new Map();
   const onStack = new Set();
@@ -74,7 +81,7 @@ function cycles(deps) {
     low.set(v, index.get(v));
     stack.push(v);
     onStack.add(v);
-    work.push({ v, edges: [...importsOf(deps, v)], i: 0 });
+    work.push({ v, edges: [...edgesOf(deps, v)], i: 0 });
   };
   for (const start of deps.keys()) {
     if (index.has(start)) continue;
@@ -116,7 +123,11 @@ function insights(deps, importedBy, files) {
   const orphans = [...deps.keys()]
     .filter((p) => files.has(p) && !isTestFile(p) && !importsOf(deps, p).size && !importedBy.get(p)?.size)
     .sort();
-  return { cycles: cycles(deps), hubs, orphans };
+  // laterCycles has the files that only imports which run later put in a cycle.
+  const atLoad = cycles(deps, loadedBy);
+  const looped = new Set(atLoad.flat());
+  const laterCycles = cycles(deps).map((group) => group.filter((p) => !looped.has(p))).filter((group) => group.length);
+  return { cycles: atLoad, laterCycles, hubs, orphans };
 }
 
 module.exports = { importsOf, dependents, shortestPath, cycles, insights };

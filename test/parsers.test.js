@@ -5,8 +5,8 @@ const { parserFor, languageOf } = require('../parsers/registry');
 const js = require('../parsers/javascript');
 const py = require('../parsers/python');
 const { resolveJs, loadTsconfigPaths } = require('../resolvers/javascript');
-const { resolvePython } = require('../resolvers/python');
-const { relatedTests } = require('../server/related');
+const { resolvePython, pythonProjects } = require('../resolvers/python');
+const { relatedTests, isTestFile } = require('../server/related');
 
 const specs = (src) => js.parse(src).imports.map((i) => i.spec);
 const ctx = (files, extra = {}) => ({ has: (f) => files.includes(f), ...extra });
@@ -93,6 +93,32 @@ test('Python: repeated imports of one module merge into one record', () => {
   assert.deepEqual(imports, [{ spec: '.errs', names: ['A', 'B'] }, { spec: 'os' }]);
 });
 
+test('Python: imports that do not run when the file loads are marked', () => {
+  const { imports } = py.parse(`
+import now
+if TYPE_CHECKING:
+    from .types import T
+else:
+    from .fallback import T
+try:
+    import fast
+except ImportError:
+    fast = None
+class K:
+    import in_class
+    def m(self):
+        if self.x:
+            import in_method
+def long(
+    a,
+) -> None:
+    from .both import later
+from .both import first
+`);
+  assert.deepEqual(imports.filter((i) => i.deferred).map((i) => i.spec), ['.types', 'in_method']);
+  assert.deepEqual(imports.find((i) => i.spec === '.both'), { spec: '.both', names: ['later', 'first'], loadNames: ['first'] });
+});
+
 test('Python: top-level symbols, and exports honour __all__', () => {
   const plain = py.parse('def f():\n    def g(): pass\nasync def h(): pass\nclass K: pass\n_private = 1\nVALUE = 2\ndef _p(): pass\n');
   assert.deepEqual(plain.symbols, ['f', 'h', 'K', '_private', 'VALUE', '_p']);
@@ -144,11 +170,31 @@ test('Python resolver: absolute, package init, src layout and sibling scripts', 
   assert.deepEqual(resolvePython({ spec: 'os' }, 'x.py', c), []);
 });
 
+test('Python resolver: packages in subfolders, the nearest first', () => {
+  const files = ['packages/core/pyproject.toml', 'packages/core/__init__.py', 'packages/core/ana/__init__.py', 'packages/core/ana/types.py',
+    'packages/core/ana/api/main.py', 'packages/core/tests/test_a.py', 'packages/cli/pyproject.toml', 'packages/cli/src/cli/main.py',
+    'demo/one/shop/cart.py', 'demo/one/run/go.py', 'demo/two/shop/cart.py',
+    'x/pyproject.toml', 'x/dup/a.py', 'y/pyproject.toml', 'y/dup/a.py'];
+  const c = ctx(files, { pythonProjects: pythonProjects(files) });
+  assert.deepEqual(resolvePython({ spec: 'ana.api.main' }, 'packages/core/ana/types.py', c), ['packages/core/ana/api/main.py'], 'its own project');
+  assert.deepEqual(resolvePython({ spec: 'ana', names: ['types'] }, 'packages/core/tests/test_a.py', c),
+    ['packages/core/ana/__init__.py', 'packages/core/ana/types.py'], 'from its tests');
+  assert.deepEqual(resolvePython({ spec: 'ana.types' }, 'packages/cli/src/cli/main.py', c), ['packages/core/ana/types.py'], 'another project');
+  assert.deepEqual(resolvePython({ spec: 'shop.cart' }, 'demo/one/run/go.py', c), ['demo/one/shop/cart.py'], 'no project file');
+  assert.deepEqual(resolvePython({ spec: 'types' }, 'packages/core/ana/api/main.py', c), [], 'the standard library, not ana/types.py');
+  assert.deepEqual(resolvePython({ spec: 'dup.a' }, 'packages/cli/src/cli/main.py', c), [], 'two projects have it');
+});
+
 test('Python resolver: relative imports and submodule names', () => {
   const c = ctx(['p/q/m.py', 'p/q/sib.py', 'p/other.py', 'p/__init__.py', 'p/sub/__init__.py', 'p/sub/leaf.py']);
   assert.deepEqual(resolvePython({ spec: '.', names: ['sib'] }, 'p/q/m.py', c), ['p/q/sib.py']);
   assert.deepEqual(resolvePython({ spec: '..other', names: ['x'] }, 'p/q/m.py', c), ['p/other.py']);
   assert.deepEqual(resolvePython({ spec: 'p.sub', names: ['leaf'] }, 'x.py', c).sort(), ['p/sub/__init__.py', 'p/sub/leaf.py']);
+});
+
+test('files in a tests folder are tests', () => {
+  for (const f of ['tests/agents.rs', 'a/tests/helpers/fake.py', 'test/fixtures/x.js', 'tests/conftest.py']) assert.equal(isTestFile(f), true, f);
+  for (const f of ['src/contests/a.py', 'src/latest/a.js', 'tests.py']) assert.equal(isTestFile(f), false, f);
 });
 
 test('relatedTests finds tests by naming convention', () => {
