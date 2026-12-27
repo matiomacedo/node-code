@@ -616,6 +616,7 @@ function refreshOverlays() {
   set('blast', blast && blast.on && blast.data ? unique(blast.data.dependents.map((d) => d.path)) : null);
   set('path', path && path.steps ? chain(path.steps.map((s) => s.path)) : null);
   set('cycles', insights ? unique(insights.cycles.flat()) : null);
+  set('later', insights ? unique(insights.laterCycles.flat()) : null);
   set('hubs', insights ? unique(insights.hubs.map((h) => h.path)) : null);
   set('orphans', insights ? unique(insights.orphans) : null);
   const trail = trailOn ? chain(trailPaths(feed.visibleEntries(), (p) => tree.files.has(p))) : null;
@@ -637,6 +638,11 @@ function refreshOverlays() {
   renderer.setDim(bright);
 }
 
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const cyclesText = (groups) => (groups.length
+  ? `${count(groups.flat().length, 'file')} in ${count(groups.length, 'import cycle')}`
+  : 'No import cycles');
+
 async function loadInsights() {
   const d = await getJSON('/api/insights');
   if (!insightsOn) return;
@@ -644,7 +650,9 @@ async function loadInsights() {
   const legend = $('insights-legend');
   legend.hidden = !d;
   if (d) {
-    $('ins-cycles').textContent = `In an import cycle (${d.cycles.reduce((n, c) => n + c.length, 0)})`;
+    $('ins-cycles').textContent = cyclesText(d.cycles);
+    $('ins-later-row').hidden = !d.laterCycles.length;
+    $('ins-later').textContent = `${cyclesText(d.laterCycles)} only through later imports`;
     $('ins-hubs').textContent = `Most imported (${d.hubs.length})`;
     $('ins-orphans').textContent = `Unconnected (${d.orphans.length})`;
     legend.title = d.indexing ? 'Still indexing, so this may be incomplete.' : '';
@@ -911,7 +919,7 @@ function applyTheme() {
   root.dataset.theme = resolved;
   renderer.setTheme(resolved);
   // Overlay colors come from the canvas palette so the legend matches the rings.
-  for (const k of ['blast', 'path', 'cycles', 'hubs', 'orphans', 'trail']) root.style.setProperty(`--t-${k}`, THEMES[resolved][k]);
+  for (const k of ['blast', 'path', 'cycles', 'later', 'hubs', 'orphans', 'trail']) root.style.setProperty(`--t-${k}`, THEMES[resolved][k]);
   THEMES[resolved].agents.forEach((c, i) => root.style.setProperty(`--agent-${i}`, c));
   $('theme-toggle').textContent = `Theme: ${themeMode}`;
 }

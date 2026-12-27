@@ -22,6 +22,7 @@
   --t-blast: #ff8a5c;
   --t-path: #5ce8f2;
   --t-cycles: #ff5fa2;
+  --t-later: #b58ad6;
   --t-hubs: #ffd84a;
   --t-orphans: #9a9ab4;
   --t-trail: #e6e6ff;
@@ -94,6 +95,7 @@ button[hidden] { display: none; } /* all: unset above would otherwise override [
 #insights-legend[hidden] { display: none; } /* #legend ul sets display: grid, which beats [hidden]. */
 .ring { width: 8px; height: 8px; border-radius: 50%; display: inline-block; border: 1.5px solid currentColor; flex: none; }
 .ring.cycles { color: var(--t-cycles); }
+.ring.later { color: var(--t-later); }
 .ring.hubs { color: var(--t-hubs); }
 .ring.orphans { color: var(--t-orphans); }
 

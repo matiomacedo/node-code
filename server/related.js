@@ -2,7 +2,7 @@
 const path = require('node:path');
 
 const TEST_NAME = /(?:\.(?:test|spec)\.[^.]+$|^test_.*\.py$|_test\.py$)/;
-const TEST_DIR = /(?:^|\/)(?:__tests__)\//;
+const TEST_DIR = /(?:^|\/)(?:__tests__|tests?)\//;
 
 const isTestFile = (rel) => TEST_NAME.test(path.posix.basename(rel)) || TEST_DIR.test(rel);
 

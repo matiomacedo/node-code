@@ -41,7 +41,31 @@ function walk(dir, segments, has) {
   return best;
 }
 
-function resolveRust({ spec, mod }, fromFile, { has }) {
+// A crate's folder, the name it is imported by and its library file, from its Cargo.toml.
+function readCrate(file, text) {
+  const value = (section, key) => {
+    const body = text.match(new RegExp(`^\\[${section}\\][^\\n]*\\n((?:(?!\\[).*(?:\\n|$))*)`, 'm'))?.[1] || '';
+    return body.match(new RegExp(`^[ \\t]*${key}[ \\t]*=[ \\t]*["']([^"']+)["']`, 'm'))?.[1];
+  };
+  const name = value('lib', 'name') || value('package', 'name');
+  if (!name) return null;
+  const dir = path.posix.dirname(file);
+  return { dir, name: name.replace(/-/g, '_'), lib: path.posix.join(dir, value('lib', 'path') || 'src/lib.rs') };
+}
+
+// The library of another crate in the repo; of two with one name, the closer to the file.
+function crateLib(name, fromFile, crates) {
+  const shared = ({ dir }) => {
+    const a = dir.split('/');
+    const b = fromFile.split('/');
+    let n = 0;
+    while (n < a.length && a[n] === b[n]) n++;
+    return n;
+  };
+  return crates.filter((c) => c.name === name).sort((a, b) => shared(b) - shared(a))[0]?.lib;
+}
+
+function resolveRust({ spec, mod }, fromFile, { has, project }) {
   const here = childDir(fromFile);
   if (mod) return firstFile([path.posix.join(here, `${mod}.rs`), path.posix.join(here, mod, 'mod.rs')], has);
   const segments = spec.split('::');
@@ -54,16 +78,19 @@ function resolveRust({ spec, mod }, fromFile, { has }) {
     if (segments[0] === 'self') segments.shift();
     while (segments[0] === 'super') { start = path.posix.dirname(start); segments.shift(); }
   } else {
-    // A bare path is a child module of this one or of the crate root, or external.
+    // A bare path is a child module of this one of the crate root, another crate, or external.
     const local = walk(here, segments, has);
     if (local) return [local];
     const root = crateRoot(fromFile, has);
     const fromRoot = root === null ? null : walk(root, segments, has);
-    return fromRoot ? [fromRoot] : [];
+    if (fromRoot) return [fromRoot];
+    const lib = crateLib(segments[0], fromFile, project?.crates || []);
+    const inCrate = lib && (walk(path.posix.dirname(lib), segments.slice(1), has) || (has(lib) ? lib : null));
+    return inCrate && inCrate !== fromFile ? [inCrate] : [];
   }
   if (start === null) return [];
   const hit = walk(start, segments, has) || moduleFile(start, has);
   return hit && hit !== fromFile ? [hit] : [];
 }
 
-module.exports = { resolveRust };
+module.exports = { resolveRust, readCrate };

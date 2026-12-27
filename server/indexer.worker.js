@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { parentPort, workerData } = require('node:worker_threads');
 const { parserFor } = require('../parsers/registry');
+const { pythonProjects } = require('../resolvers/python');
+const { readCrate } = require('../resolvers/rust');
 const { loadTsconfigPaths } = require('../resolvers/javascript');
 const { MAX_SIZE } = require('./source');
 
@@ -34,8 +36,8 @@ function parseFile(rel) {
   }
 }
 
-// Project files some resolvers need: every go.mod's module path, and the
-// composer.json PSR-4 map.
+// Project files some resolvers need: every go.mod's module path, every
+// Cargo.toml's crate, and the composer.json PSR-4 map.
 function readProject() {
   const goModules = [];
   for (const rel of known) {
@@ -46,6 +48,14 @@ function readProject() {
     } catch { /* unreadable go.mod: skip */ }
   }
   goModules.sort((a, b) => b.module.length - a.module.length);
+  const crates = [];
+  for (const rel of known) {
+    if (path.posix.basename(rel) !== 'Cargo.toml') continue;
+    try {
+      const crate = readCrate(rel, fs.readFileSync(path.join(root, rel), 'utf8'));
+      if (crate) crates.push(crate);
+    } catch { /* unreadable Cargo.toml: skip */ }
+  }
   let psr4 = [];
   try {
     const { autoload = {}, 'autoload-dev': dev = {} } = JSON.parse(fs.readFileSync(path.join(root, 'composer.json'), 'utf8'));
@@ -53,7 +63,7 @@ function readProject() {
       .map(([prefix, dirs]) => ({ prefix, dirs: [].concat(dirs) }))
       .sort((a, b) => b.prefix.length - a.prefix.length);
   } catch { /* no composer.json */ }
-  return { goModules, psr4 };
+  return { goModules, psr4, crates };
 }
 
 const group = (entries) => {
@@ -69,7 +79,7 @@ const MAX_TARGETS = 50; // One `using System.X` or big Go package must not flood
 
 // Resolved targets are recomputed every time: a new file can satisfy an import
 // that was unresolved before.
-let project = null; // Re-read only when a go.mod or composer.json changes.
+let project = null; // Re-read only when one of PROJECT_FILES changes.
 let fileMaps = null; // Rebuilt only when files are added or removed.
 
 function resolved(tsconfig) {
@@ -77,8 +87,9 @@ function resolved(tsconfig) {
   fileMaps ??= {
     dirs: group([...known].map((f) => [path.posix.dirname(f), f])),
     names: group([...known].map((f) => [path.posix.basename(f), f])),
+    python: pythonProjects([...known]),
   };
-  const { dirs, names } = fileMaps;
+  const { dirs, names, python } = fileMaps;
   const packages = group([...parsed].filter(([, p]) => p.pkg).map(([rel, p]) => [p.pkg, rel]));
   const ctx = {
     has: (f) => known.has(f),
@@ -87,12 +98,21 @@ function resolved(tsconfig) {
     filesIn: (dir) => dirs.get(dir) || [],
     named: (base) => names.get(base) || [],
     declared: (pkg) => packages.get(pkg) || [],
+    pythonProjects: python,
+  };
+  // later lists the targets of an import that don't load with the file, if there are any.
+  const targetsOf = (imp, rel, parser) => {
+    const targets = parser.resolve(imp, rel, ctx).slice(0, MAX_TARGETS);
+    if (!imp.deferred && !imp.loadNames) return { targets };
+    const atLoad = imp.deferred ? [] : parser.resolve({ ...imp, names: imp.loadNames }, rel, ctx);
+    const later = targets.filter((t) => !atLoad.includes(t));
+    return later.length ? { targets, later } : { targets };
   };
   const out = {};
   for (const [rel, p] of parsed) {
     const parser = parserFor(rel);
     out[rel] = {
-      imports: p.imports.map((imp) => ({ spec: imp.spec, targets: parser.resolve(imp, rel, ctx).slice(0, MAX_TARGETS) })),
+      imports: p.imports.map((imp) => ({ spec: imp.spec, ...targetsOf(imp, rel, parser) })),
       exports: p.exports,
       symbols: p.symbols,
     };
@@ -100,7 +120,7 @@ function resolved(tsconfig) {
   return out;
 }
 
-const PROJECT_FILES = new Set(['go.mod', 'composer.json']);
+const PROJECT_FILES = new Set(['go.mod', 'Cargo.toml', 'composer.json']);
 
 parentPort.on('message', ({ added = [], removed = [], changed = [] }) => {
   if (added.length || removed.length) fileMaps = null;

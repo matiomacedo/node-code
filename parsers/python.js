@@ -31,6 +31,23 @@ const FROM = /^[ \t]*from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n]+)/g
 const TOP_DEF = /^(?:async[ \t]+def|def|class)[ \t]+([A-Za-z_]\w*)|^([A-Za-z_]\w*)[ \t]*(?::[^=\n]+)?=(?!=)/gm;
 const DUNDER_ALL = /^__all__[ \t]*(?::[^=\n]+)?=[ \t]*[[(]([^\])]*)[\])]/m;
 
+const DEFERRING = /^(?:(?:async[ \t]+)?def\b|if[ \t(]+(?:\w+\.)?TYPE_CHECKING\b)/;
+
+// Whether the import on lines[at] is inside a function or `if TYPE_CHECKING:`, so that it
+// doesn't run when the file loads. Walks out through the blocks around it.
+function isDeferred(lines, at) {
+  let indent = lines[at].search(/\S/);
+  for (let i = at - 1; i >= 0 && indent > 0; i--) {
+    const own = lines[i].search(/\S/);
+    if (own < 0 || own >= indent) continue;
+    const text = lines[i].slice(own);
+    if (DEFERRING.test(text)) return true;
+    // `) -> None:` ends a header whose first line has the same indent.
+    indent = /^[)\]}]/.test(text) ? own + 1 : own;
+  }
+  return false;
+}
+
 const firstWords = (body) => body.replace(/[()\\]/g, ' ').split(',')
   .map((p) => p.trim().split(/\s+/)[0])
   .filter(Boolean);
@@ -38,21 +55,43 @@ const firstWords = (body) => body.replace(/[()\\]/g, ' ').split(',')
 function parse(source) {
   const text = stripNoise(source);
   const found = [];
+  const lines = text.split('\n');
+  let line = 0;
+  let upTo = 0;
+  const deferred = (m) => {
+    if (!/^[ \t]/.test(m[0])) return false;
+    for (; ; line++) {
+      const end = upTo + lines[line].length;
+      if (m.index <= end) return isDeferred(lines, line);
+      upTo = end + 1;
+    }
+  };
   for (const m of text.matchAll(IMPORT)) {
-    for (const spec of firstWords(m[1])) found.push({ at: m.index, spec });
+    const later = deferred(m);
+    for (const spec of firstWords(m[1])) found.push({ at: m.index, spec, later });
   }
+  line = 0;
+  upTo = 0;
   for (const m of text.matchAll(FROM)) {
     const names = firstWords(m[2]).filter((n) => n !== '*');
-    found.push({ at: m.index, spec: m[1], names });
+    found.push({ at: m.index, spec: m[1], names, later: deferred(m) });
   }
   found.sort((a, b) => a.at - b.at);
   const bySpec = new Map();
-  for (const { spec, names } of found) {
+  const atLoad = new Map(); // The names each module is imported for when the file loads.
+  for (const { spec, names, later } of found) {
     const record = bySpec.get(spec);
     if (!record) bySpec.set(spec, names ? { spec, names } : { spec });
     else if (names) record.names = [...new Set([...(record.names || []), ...names])];
+    if (!later) atLoad.set(spec, new Set([...(atLoad.get(spec) || []), ...(names || [])]));
   }
   const imports = [...bySpec.values()];
+  // deferred: no import of it runs at load. loadNames: only these names' imports do.
+  for (const record of imports) {
+    const names = atLoad.get(record.spec);
+    if (!names) record.deferred = true;
+    else if (names.size < (record.names || []).length) record.loadNames = [...names];
+  }
 
   const symbols = [...new Set([...text.matchAll(TOP_DEF)].map((m) => m[1] || m[2]))].filter((s) => s !== '__all__');
   const declared = text.match(DUNDER_ALL);
